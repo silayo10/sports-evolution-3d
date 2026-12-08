@@ -9,7 +9,7 @@ const OUTLINE_COLOR = 0x111111;
 const extrudeCache = new Map<number, THREE.MeshBasicMaterial>();
 let scaleMaterial: THREE.MeshBasicMaterial | null = null;
 
-function extrudeMaterial(thickness: number): THREE.MeshBasicMaterial {
+export function outlineExtrudeMaterial(thickness: number): THREE.MeshBasicMaterial {
   const key = Math.round(thickness * 1000);
   let m = extrudeCache.get(key);
   if (!m) {
@@ -26,15 +26,24 @@ function extrudeMaterial(thickness: number): THREE.MeshBasicMaterial {
   return m;
 }
 
+export function outlineScaleMaterial(): THREE.MeshBasicMaterial {
+  scaleMaterial ??= new THREE.MeshBasicMaterial({ color: OUTLINE_COLOR, side: THREE.BackSide });
+  return scaleMaterial;
+}
+
+/** Per-axis scale that grows a box of `size` by `thickness` on every side. */
+export function boxHullScale(w: number, h: number, d: number, thickness: number): THREE.Vector3 {
+  return new THREE.Vector3(1 + (2 * thickness) / w, 1 + (2 * thickness) / h, 1 + (2 * thickness) / d);
+}
+
 export function addOutline(mesh: THREE.Mesh, thickness = 0.03): THREE.Mesh {
   let hull: THREE.Mesh;
   if (mesh.geometry instanceof THREE.BoxGeometry) {
-    scaleMaterial ??= new THREE.MeshBasicMaterial({ color: OUTLINE_COLOR, side: THREE.BackSide });
-    hull = new THREE.Mesh(mesh.geometry, scaleMaterial);
+    hull = new THREE.Mesh(mesh.geometry, outlineScaleMaterial());
     const p = mesh.geometry.parameters;
-    hull.scale.set(1 + (2 * thickness) / p.width, 1 + (2 * thickness) / p.height, 1 + (2 * thickness) / p.depth);
+    hull.scale.copy(boxHullScale(p.width, p.height, p.depth, thickness));
   } else {
-    hull = new THREE.Mesh(mesh.geometry, extrudeMaterial(thickness));
+    hull = new THREE.Mesh(mesh.geometry, outlineExtrudeMaterial(thickness));
   }
   hull.name = 'outline';
   hull.renderOrder = -1;

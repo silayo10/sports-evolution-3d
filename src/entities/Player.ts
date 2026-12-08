@@ -4,8 +4,15 @@ import { buildModel } from '../render/ModelBuilder';
 import { ToonMaterials } from '../render/ToonMaterials';
 import { addOutline } from '../render/Outline';
 import { TRACK_HALF_WIDTH } from '../world/Track';
+import { MOUNT } from './athlete';
 
 const LIMIT = TRACK_HALF_WIDTH - 0.6;
+const SWAP_TIME = 0.5;
+
+function elasticOut(t: number): number {
+  if (t >= 1) return 1;
+  return Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1;
+}
 
 /** Stylized athlete rig that runs forward and holds the current tier's launcher. */
 export class Player {
@@ -16,9 +23,13 @@ export class Player {
   private readonly legs: THREE.Mesh[] = [];
   private readonly mount = new THREE.Group();
   private launcher: THREE.Group | null = null;
+  private oldLauncher: THREE.Group | null = null;
+  private swapT = 1;
   private runT = 0;
   private recoil = 0;
   private vx = 0;
+  private squash = 0;
+  private squashV = 0;
 
   constructor(theme: ArenaTheme) {
     const part = (geo: THREE.BufferGeometry, color: string, x: number, y: number, z = 0, outline = 0.03) => {
@@ -43,7 +54,8 @@ export class Player {
     this.body.add(band);
     this.body.add(part(new THREE.CapsuleGeometry(0.1, 0.4, 4, 8), theme.accent, -0.45, 1.15));
 
-    this.mount.position.set(0.42, 1.2, -0.25);
+    this.mount.position.set(...MOUNT);
+    this.mount.add(this.muzzle);
     this.body.add(this.mount);
 
     const shadow = new THREE.Mesh(
@@ -55,17 +67,28 @@ export class Player {
     this.root.add(shadow, this.body);
   }
 
-  /** Swap the held equipment to a tier's launcher model. */
-  setTier(tier: TierConfig): void {
-    if (this.launcher) this.mount.remove(this.launcher);
-    this.launcher = buildModel(tier.equipment);
+  /** Swap the held equipment. `animate` plays the shrink-out / elastic pop-in transform. */
+  setTier(tier: TierConfig, animate = false): void {
+    if (this.oldLauncher) this.mount.remove(this.oldLauncher);
+    this.oldLauncher = null;
+    if (this.launcher) {
+      if (animate) this.oldLauncher = this.launcher;
+      else this.mount.remove(this.launcher);
+    }
+    const next = buildModel(tier.equipment);
     // Measure bounds while unparented so they are in the launcher's local space.
-    this.launcher.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(this.launcher);
-    this.mount.add(this.launcher);
-    // muzzle sits just past the front-most point of the launcher
+    next.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(next);
     this.muzzle.position.set(0, 0.05, box.min.z - 0.2);
-    this.mount.add(this.muzzle);
+    this.mount.add(next);
+    this.launcher = next;
+    this.swapT = animate ? 0 : 1;
+    if (animate) this.bounce(1);
+  }
+
+  /** Muzzle position relative to the runner's feet (ignores run bob). */
+  muzzleLocal(out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(this.mount.position).add(this.muzzle.position);
   }
 
   /** Kick the launcher back + squash it for shot feedback. */
@@ -73,8 +96,18 @@ export class Player {
     this.recoil = 1;
   }
 
+  /** Squash-and-stretch the whole body (gate pass, tier up). */
+  bounce(amount: number): void {
+    this.squashV += amount * 9;
+  }
+
   get position(): THREE.Vector3 {
     return this.root.position;
+  }
+
+  reset(): void {
+    this.root.position.set(0, 0, 0);
+    this.squash = this.squashV = 0;
   }
 
   update(dt: number, targetX: number, forwardSpeed: number): void {
@@ -90,16 +123,35 @@ export class Player {
     const s = Math.sin(this.runT);
     this.legs[0].rotation.x = s * 0.8;
     this.legs[1].rotation.x = -s * 0.8;
-    this.body.position.y = Math.abs(Math.cos(this.runT)) * 0.08;
+    this.body.position.y = forwardSpeed > 0 ? Math.abs(Math.cos(this.runT)) * 0.08 : 0;
     this.body.rotation.z += (-this.vx * 0.04 - this.body.rotation.z) * Math.min(1, dt * 10);
-    this.body.rotation.x = -0.12;
+    this.body.rotation.x = forwardSpeed > 0 ? -0.12 : 0;
+
+    // Damped spring squash
+    this.squashV += (-220 * this.squash - 14 * this.squashV) * dt;
+    this.squash += this.squashV * dt;
+    const q = Math.max(-0.5, Math.min(0.5, this.squash));
+    this.body.scale.set(1 + q * 0.35, 1 - q * 0.45, 1 + q * 0.35);
+
+    // Tier swap: old launcher spins + shrinks out, new one pops in elastically
+    if (this.swapT < 1) this.swapT = Math.min(1, this.swapT + dt / SWAP_TIME);
+    if (this.oldLauncher) {
+      const k = Math.max(0, 1 - this.swapT * 3);
+      this.oldLauncher.scale.setScalar(k);
+      this.oldLauncher.rotation.y += dt * 25;
+      if (k === 0) {
+        this.mount.remove(this.oldLauncher);
+        this.oldLauncher = null;
+      }
+    }
 
     // Recoil: push back + squash, spring forward
     this.recoil = Math.max(0, this.recoil - dt * 10);
     if (this.launcher) {
       const r = this.recoil;
+      const grow = elasticOut(this.swapT);
       this.launcher.position.z = r * 0.18;
-      this.launcher.scale.set(1 + r * 0.15, 1 + r * 0.15, 1 - r * 0.2);
+      this.launcher.scale.set(grow * (1 + r * 0.15), grow * (1 + r * 0.15), grow * (1 - r * 0.2));
     }
   }
 }

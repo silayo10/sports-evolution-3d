@@ -22,7 +22,8 @@ No physics engine, no external 3D assets: every model is built procedurally from
 | `npm run preview` | Serve `dist/` at `http://localhost:4173/sports-evolution-3d/` |
 | `npm run build:native` | Build with relative base (`--mode native`) and `cap sync` into ios/android |
 
-Debug handle: `window.__game` in the browser console (e.g. `__game.setTier(4)` to preview Tier 5).
+Debug handle: `window.__game` in the browser console, e.g. `__game.setTier(4, true)` (animated Tier 5),
+`__game.addXp(50)`, `__game.run.count = 20; __game.syncSquad()`, `__game.player.position.z = -420` (jump to finish).
 
 ## Deploy / playtest
 `.github/workflows/deploy-preview.yml` runs tests, builds, and deploys to GitHub Pages on every push to `main`
@@ -38,27 +39,35 @@ for iOS, Android Studio for Android). On such a machine: `npm run build:native`,
 ```
 src/
   main.ts            boot: creates Game for the default sport, exposes window.__game
-  style.css          9:16 frame, HUD styling
-  core/              Game.ts (scene owner + state machine), Loop.ts (fixed 60 Hz step), Time.ts (time scale + hit-stop)
-  render/            Renderer.ts (9:16 letterbox, DPR ≤ 2), ToonMaterials.ts, Outline.ts, ModelBuilder.ts, CameraRig.ts (follow + shake)
+  style.css          9:16 frame, HUD, popups, overlays
+  core/              Game.ts (scene owner, state machine menu→run→results, gate reactions, tier-up juice),
+                     Loop.ts (fixed 60 Hz step), Time.ts (time scale + hit-stop)
+  render/            Renderer.ts (9:16 letterbox, DPR ≤ 2), ToonMaterials.ts, Outline.ts, ModelBuilder.ts (single models),
+                     InstancedModel.ts (many copies of a ModelSpec, 2 draw calls/part), CameraRig.ts (follow, zoom, shake)
   input/             DragInput.ts (pointer events → lateral target; pure dragToLateral())
-  world/             Track.ts (recycled stadium chunks), Arena.ts (sky, fog, lights)
-  entities/          Player.ts (athlete rig + launcher mount + muzzle), Projectile.ts (Projectile + ProjectilePool)
-  systems/           FireSystem.ts (auto-fire at tier fire rate)
-  config/            types.ts (schema), sportsConfig.ts (registry), validate.ts, sports/<id>.ts (one file per sport)
-  ui/                Hud.ts (DOM overlay)
-tests/               Vitest: config schema for every sport, input mapping, viewport fit
+  world/             Track.ts (recycled stadium chunks), Arena.ts (sky, fog, lights), FinishLine.ts
+  entities/          Player.ts (leader rig, launcher swap animation, squash), Squad.ts (instanced followers),
+                     athlete.ts (shared body spec + MOUNT), Projectile.ts (instanced pool + trail history), Gate.ts
+  systems/           FireSystem.ts (volleys from leader + squad), GateSystem.ts (gate rows, runner + projectile crossings),
+                     gateMath.ts (pure gate rules), evolution.ts (pure XP → tier)
+  fx/                Particles.ts (one instanced burst mesh), Trails.ts (additive ribbon streaks), PopupText.ts (DOM floating text)
+  config/            types.ts (schema), sportsConfig.ts (registry), validate.ts, sports/<id>.ts, levels.ts (gate layouts)
+  ui/                Hud.ts (distance, evolution gauge, tier card, squad badge, banner, flash, menu/results overlay)
+tests/               Vitest: config schema, gate math, evolution, level layout, input mapping, viewport fit
 ```
-Planned later: `entities/{Gate,Obstacle,Boss,BonusRamp}.ts`, `systems/{Gate,Evolution,Collision,Economy}System.ts`,
-`fx/{Particles,Trails,PopupText,Squash}.ts`, `meta/{SaveData,Upgrades}.ts`,
-`services/{AudioService,HapticsService,AdService}.ts`, `ui/{SportSelector,ResultsScreen,UpgradeShop}.ts`.
+Planned later: `entities/{Obstacle,Boss,BonusRamp}.ts`, `systems/EconomySystem.ts`, `meta/{SaveData,Upgrades}.ts`,
+`services/{AudioService,HapticsService,AdService}.ts`, `ui/{SportSelector,UpgradeShop}.ts`.
 
 ## Architecture rules
 - **World axes:** player runs toward **-Z**; +X is right; Y is up. Models face -Z. Track half-width = `TRACK_HALF_WIDTH` (4).
 - **Loop:** `Loop` calls `Game.update(dt)` at a fixed 1/60 s, then renders once per frame. Gameplay dt goes through
   `Time.step()` so hit-stop/slow-mo affect gameplay but NOT the camera (camera uses real dt, so shake keeps playing).
 - **Entities** are plain classes owning a `THREE.Object3D`; **systems** operate on them each step. No ECS framework.
-- **No allocations in the hot path:** pool anything spawned repeatedly (`ProjectilePool`). Reuse temp vectors.
+- **No allocations in the hot path:** pool anything spawned repeatedly (`ProjectilePool`, `Particles`). Reuse temp vectors.
+- **Instancing for crowds:** anything that can appear many times (projectiles, squad, particles) uses `InstancedModel`
+  or an `InstancedMesh`, never one mesh per copy. Write matrices in `Game.render()` via `sync()`/`commit()`.
+- **Pure rules live in `systems/*Math.ts` / `evolution.ts`** with no Three.js imports, so they are unit-testable.
+  Visual classes (Gate, Squad) hold state; Game applies the rules and triggers FX.
 - **Data-driven:** gameplay code must never mention a sport by name. All per-sport content (colors, tiers, models,
   stats, obstacles, boss) comes from `SportConfig`. If a system needs a new knob, add it to `config/types.ts`,
   then to `validate.ts`, then to every sport file.
@@ -74,6 +83,18 @@ Planned later: `entities/{Gate,Obstacle,Boss,BonusRamp}.ts`, `systems/{Gate,Evol
 - Palette: saturated, high-contrast. Glowing parts (`emissive: true`) only for energy/fire/plasma tiers.
 - Lighting: one `HemisphereLight` + one `DirectionalLight` that follows the player; fog matches sky color. No shadows
   (blob shadow circle under characters instead) — keeps mobile GPUs happy.
+
+## Gameplay rules (Phase 2)
+- **Squad count** starts at 1 (the leader). Up to 24 followers are drawn; any extra count folds into per-projectile damage.
+  Each volley fires from up to 6 squad members (`MAX_VOLLEY`), damage = tier damage × count ÷ shots in volley.
+- **Gates** (`systems/gateMath.ts` has the authoritative table): `add` (signed), `mul`, `div`, `rate` (signed fire-rate),
+  `xp`, `tech`. Runner passes the gate under them; the other gate in the row fades. Shooting `add`/`xp`/`rate` gates grows
+  them (capped by `GROWTH_CAP`), so red gates can be flipped blue. `mul` gates let projectiles through and split them.
+  `tech` gates have HP: shoot them down to trigger +1 tier remotely, or run through them.
+- **Evolution:** cumulative XP thresholds `TIER_XP = [0, 20, 50, 95, 155]`. Tier up swaps leader launcher (animated),
+  squad equipment, projectile model, and trail style.
+- **Juice budget:** hit sparks capped at 10 bursts per step; crit popups throttled to one per 0.3 s.
+- Levels are sport-agnostic gate layouts in `config/levels.ts` (distances in metres, world z = −distance).
 
 ## How to add a new sport
 1. Create `src/config/sports/<id>.ts` exporting a `SportConfig` (copy `football.ts` as a template).
@@ -107,17 +128,20 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [x] Football: all 5 tiers' equipment + projectile models and stats, 3 obstacles, boss defined in config
 - [x] Unit tests (schema, drag mapping, viewport fit)
 
-### Phase 2 — Gates & Dual Evolution
-- [ ] Math gates (+, x, −, ÷) for squad/launcher count and fire rate
-- [ ] Projectiles passing multiplier gates split mid-air
-- [ ] Evolution gates (+Tech / +XP) → Evolution Gauge HUD
-- [ ] Mid-run tier transformation (equipment + projectile swap with flash/pop animation)
-- [ ] CollisionSystem (projectile vs gate/obstacle, player vs gate)
-- [ ] FX: particle bursts, trails per `trail` style, popup numbers, hit-stop, camera shake hooks
-- [ ] Level layout data (finite track length) for Football
+### Phase 2 — Gates & Dual Evolution ✅
+- [x] Math gates (+, ×, −, ÷) for squad count and fire rate; shootable gates grow (red can flip blue)
+- [x] Projectiles passing multiplier gates split mid-air
+- [x] Evolution gates (+XP shootable, +1 Tech with HP) → Evolution Gauge HUD with tier pips
+- [x] Mid-run tier transformation: leader launcher spin-out / elastic pop-in, squad + projectile + trail swap,
+      gold ring burst, TIER UP! popup, name banner, screen flash, hit-stop, shake
+- [x] Instanced squad followers (Mob Control-style), camera zooms out as squad grows
+- [x] Instanced projectiles (InstancedModel) — handles 400 live projectiles
+- [x] Collision: projectile vs gate plane, runner vs gate row (in GateSystem; obstacles reuse this in Phase 3)
+- [x] FX: particle bursts, ribbon trails (wind/spark/fire/plasma), popup numbers, CRIT!, squash-and-stretch
+- [x] Level 1 layout (430 m, 11 gate rows), finish arch, menu → run → results → restart loop
 
 ### Phase 3 — Obstacles, Bosses & Meta
-- [ ] HP barriers with counters + squash on hit
+- [ ] HP barriers with counters + squash on hit (use `p.damage`; Tier 5 `aoeRadius` splash not applied yet)
 - [ ] Finish line + bonus ramp (x2 → x3 → x5 → x10)
 - [ ] Football boss fight (5-Man Defensive Line Wall)
 - [ ] Coins + results screen
@@ -134,8 +158,11 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [ ] HapticsService (@capacitor/haptics, web no-op)
 - [ ] AdService interface + mock (2x coins, free mid-run tier upgrade)
 
-**Next up:** Phase 2 — start with `CollisionSystem` + math gates, then the evolution gauge and tier-swap animation.
+**Next up:** Phase 3 — obstacle rows in `levels.ts` (sport obstacle ids), HP barriers hit by projectiles and blocking the runner
+(lose squad members on contact), then bonus ramp + 5-Man Defensive Line boss, coins, and the localStorage upgrade shop.
+Balance note: a decent route ends Level 1 around Tier 4 with ~150-200 squad; Tier 5 needs smart XP/Tech routing.
 
 ### Known notes
 - `npm audit` flags `tar` via `@capacitor/cli` (dev-only tooling, not shipped in the game bundle).
-- Bundle is ~560 KB (140 KB gzip), mostly Three.js; fine for now, code-split later if needed.
+- Bundle is ~585 KB (148 KB gzip), mostly Three.js; fine for now, code-split later if needed.
+- Tier-up disposes the old projectile pool, so in-flight shots vanish under the flash (intentional for now).

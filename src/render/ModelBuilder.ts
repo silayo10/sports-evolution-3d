@@ -6,7 +6,7 @@ import { addOutline } from './Outline';
 /** Geometry is cached per shape+size so pooled projectiles share buffers. */
 const geoCache = new Map<string, THREE.BufferGeometry>();
 
-function geometryFor(p: ModelPart): THREE.BufferGeometry {
+export function geometryFor(p: ModelPart): THREE.BufferGeometry {
   const key = `${p.shape}:${p.size.join(',')}`;
   let g = geoCache.get(key);
   if (g) return g;
@@ -36,4 +36,13 @@ export function buildModel(spec: ModelSpec): THREE.Group {
     group.add(mesh);
   }
   return group;
+}
+
+/** Local transform of one part (offset · rotation · scale). */
+export function partMatrix(p: ModelPart): THREE.Matrix4 {
+  return new THREE.Matrix4().compose(
+    new THREE.Vector3(...(p.offset ?? [0, 0, 0])),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(...(p.rotation ?? [0, 0, 0]))),
+    new THREE.Vector3(...(p.scale ?? [1, 1, 1])),
+  );
 }

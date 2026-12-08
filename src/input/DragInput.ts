@@ -19,12 +19,11 @@ export function dragToLateral(
 export class DragInput {
   target = 0;
   active = false;
-  /** Fires once on the first touch/click (used to start a run / unlock audio later). */
-  onFirstTouch: (() => void) | null = null;
+  /** Fires on every press (start a run, restart, unlock audio later). */
+  onPress: (() => void) | null = null;
   private pointerId: number | null = null;
   private startX = 0;
   private startTarget = 0;
-  private touched = false;
 
   constructor(
     private readonly el: HTMLElement,
@@ -44,10 +43,7 @@ export class DragInput {
     this.startX = e.clientX;
     this.startTarget = this.target;
     this.active = true;
-    if (!this.touched) {
-      this.touched = true;
-      this.onFirstTouch?.();
-    }
+    this.onPress?.();
   };
 
   private move = (e: PointerEvent): void => {
@@ -55,6 +51,12 @@ export class DragInput {
     const w = this.el.getBoundingClientRect().width;
     this.target = dragToLateral(this.startTarget, e.clientX - this.startX, w, this.halfWidth);
   };
+
+  /** Snap back to center (new run). */
+  reset(): void {
+    this.target = 0;
+    this.startTarget = 0;
+  }
 
   private up = (e: PointerEvent): void => {
     if (e.pointerId !== this.pointerId) return;

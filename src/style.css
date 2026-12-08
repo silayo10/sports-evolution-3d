@@ -14,25 +14,131 @@ body { display: flex; align-items: center; justify-content: center; }
 #frame { position: relative; touch-action: none; overflow: hidden; }
 #game { display: block; touch-action: none; }
 #hud {
-  position: absolute; inset: 0; pointer-events: none;
+  position: absolute; inset: 0; pointer-events: none; overflow: hidden;
   font-family: 'Arial Rounded MT Bold', 'Trebuchet MS', system-ui, sans-serif;
   color: #fff; font-weight: 900;
-  padding: env(safe-area-inset-top) 12px 12px;
 }
-.hud-top { display: flex; justify-content: center; margin-top: 12px; }
+.stroke { -webkit-text-stroke: 1px #111; }
+
+/* ── top bar ───────────────────────────── */
+.hud-top {
+  position: absolute; top: 0; left: 0; right: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: calc(env(safe-area-inset-top) + 10px) 14px 0;
+  transition: opacity 0.3s;
+}
+.in-menu .hud-top, .in-menu .hud-tier, .in-menu .squad-badge { opacity: 0; }
 .hud-pill {
   background: rgba(13, 20, 36, 0.65); border: 3px solid #111; border-radius: 999px;
-  padding: 6px 18px; font-size: 22px; -webkit-text-stroke: 1px #111;
+  padding: 4px 18px; font-size: 20px; -webkit-text-stroke: 1px #111;
 }
+.hud-progress {
+  width: 60%; height: 6px; background: rgba(13, 20, 36, 0.55); border-radius: 3px; overflow: hidden;
+}
+.hud-progress > div { height: 100%; width: 0; background: #fff; }
+
+/* ── evolution gauge ───────────────────── */
+.evo { display: flex; align-items: center; gap: 8px; width: 88%; }
+.evo-label { font-size: 14px; white-space: nowrap; text-shadow: 0 2px 0 #111; }
+.evo-label b { font-size: 22px; color: #ffd23f; -webkit-text-stroke: 1px #111; }
+.evo-bar {
+  position: relative; flex: 1; height: 18px; border: 3px solid #111; border-radius: 10px;
+  background: rgba(13, 20, 36, 0.7); overflow: hidden;
+}
+.evo-fill {
+  height: 100%; width: 0; transition: width 0.25s ease-out;
+  background: linear-gradient(90deg, #a24bff, #ff2bd6 60%, #ffd23f);
+  box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.2);
+}
+.evo-pips {
+  position: absolute; inset: 0; display: flex; justify-content: space-between; align-items: center; padding: 0 4px;
+}
+.evo-pips i { width: 6px; height: 6px; border-radius: 50%; background: rgba(255, 255, 255, 0.35); }
+.evo-pips i.on { background: #fff; box-shadow: 0 0 4px #fff; }
+.evo.max .evo-fill { background: linear-gradient(90deg, #ffd23f, #fff3a0, #ffd23f); }
+.evo.pulse { animation: evo-pulse 0.6s ease-out; }
+@keyframes evo-pulse {
+  0% { transform: scale(1); filter: brightness(1); }
+  25% { transform: scale(1.15); filter: brightness(2); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+
+/* ── tier card ─────────────────────────── */
 .hud-tier {
-  position: absolute; left: 12px; bottom: 16px; display: flex; flex-direction: column;
-  font-size: 12px; text-shadow: 0 2px 0 #111, 0 0 4px #111;
+  position: absolute; left: 12px; bottom: calc(env(safe-area-inset-bottom) + 14px);
+  display: flex; flex-direction: column; font-size: 12px; text-shadow: 0 2px 0 #111, 0 0 4px #111;
+  transition: opacity 0.3s;
 }
 .hud-tier b { font-size: 18px; color: #ffd23f; }
-.hud-hint {
-  position: absolute; left: 0; right: 0; bottom: 22%; text-align: center;
-  font-size: 26px; letter-spacing: 2px; -webkit-text-stroke: 1.5px #111;
-  animation: pulse 1s ease-in-out infinite alternate; transition: opacity 0.4s;
+.hud-tier em { font-style: normal; color: #bff4ff; margin-top: 2px; }
+
+/* ── squad badge ───────────────────────── */
+.squad-badge {
+  position: absolute; left: 0; top: 0; min-width: 34px; padding: 1px 8px; text-align: center;
+  background: #2f9bff; border: 3px solid #111; border-radius: 12px; font-size: 18px;
+  -webkit-text-stroke: 0.5px #111; transition: opacity 0.3s;
 }
-.hud-hint.hidden { opacity: 0; animation: none; }
+.squad-badge.bump { animation: bump 0.3s ease-out; }
+@keyframes bump { 0% { scale: 1; } 40% { scale: 1.5; } 100% { scale: 1; } }
+
+/* ── popups ────────────────────────────── */
+.popups { position: absolute; inset: 0; }
+.popup {
+  position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 30px;
+  -webkit-text-stroke: 2px #111; paint-order: stroke fill; text-shadow: 0 3px 0 #111;
+  will-change: transform, opacity;
+}
+.popup-good { color: #7cc8ff; }
+.popup-bad { color: #ff5a5a; }
+.popup-rate { color: #6dff9e; }
+.popup-xp { color: #ffd23f; }
+.popup-tech { color: #d6a8ff; }
+.popup-crit { color: #ff8a1f; font-size: 22px; }
+.popup-tier { color: #ffd23f; font-size: 46px; -webkit-text-stroke: 3px #111; }
+
+/* ── banner (tier names) ───────────────── */
+.hud-banner {
+  position: absolute; left: 0; right: 0; top: 24%; text-align: center; opacity: 0;
+  display: flex; flex-direction: column; gap: 2px; text-shadow: 0 3px 0 #111;
+}
+.hud-banner b { font-size: 22px; color: #fff; -webkit-text-stroke: 1px #111; }
+.hud-banner span { font-size: 15px; color: #ffd23f; }
+.hud-banner.show { animation: banner 1.6s ease-out forwards; }
+@keyframes banner {
+  0% { opacity: 0; transform: scale(0.6); }
+  12% { opacity: 1; transform: scale(1.1); }
+  20% { transform: scale(1); }
+  80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* ── screen flash ──────────────────────── */
+.hud-flash { position: absolute; inset: 0; opacity: 0; }
+.hud-flash.bad { animation: flash 0.35s ease-out; background: radial-gradient(transparent 40%, rgba(255, 40, 40, 0.75)); }
+.hud-flash.tier { animation: flash 0.5s ease-out; background: radial-gradient(rgba(255, 255, 255, 0.9), rgba(255, 210, 63, 0.5)); }
+@keyframes flash { from { opacity: 1; } to { opacity: 0; } }
+
+/* ── menu / results overlay ────────────── */
+.overlay {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 14px; opacity: 0; transition: opacity 0.35s; text-align: center;
+  background: radial-gradient(rgba(13, 20, 36, 0.15), rgba(13, 20, 36, 0.6));
+}
+.overlay.visible { opacity: 1; }
+.overlay .title {
+  font-size: 48px; line-height: 0.95; color: #ffd23f; -webkit-text-stroke: 3px #111; paint-order: stroke fill;
+  text-shadow: 0 5px 0 #111; transform: rotate(-4deg);
+}
+.overlay .world { font-size: 16px; text-shadow: 0 2px 0 #111; color: #bff4ff; }
+.overlay .cta {
+  margin-top: 40px; font-size: 24px; letter-spacing: 2px; -webkit-text-stroke: 1.5px #111; paint-order: stroke fill;
+  animation: pulse 0.8s ease-in-out infinite alternate;
+}
+.overlay .stats { display: flex; gap: 10px; }
+.overlay .stats div {
+  display: flex; flex-direction: column; background: rgba(13, 20, 36, 0.75); border: 3px solid #111;
+  border-radius: 12px; padding: 8px 12px; min-width: 84px;
+}
+.overlay .stats span { font-size: 11px; color: #bff4ff; }
+.overlay .stats b { font-size: 26px; }
 @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.08); } }

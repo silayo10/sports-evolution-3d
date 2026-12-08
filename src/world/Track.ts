@@ -27,6 +27,12 @@ export class Track {
     this.frontZ = -(CHUNK_COUNT - 1) * CHUNK_LEN;
   }
 
+  /** Put chunks back at the start line (new run). */
+  reset(): void {
+    this.chunks.forEach((c, i) => (c.position.z = -i * CHUNK_LEN));
+    this.frontZ = -(CHUNK_COUNT - 1) * CHUNK_LEN;
+  }
+
   update(playerZ: number): void {
     for (const c of this.chunks) {
       // chunk spans [z - CHUNK_LEN, z]; recycle once fully behind the camera
