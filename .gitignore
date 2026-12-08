@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+.vite/
+# Native build outputs (the ios/ and android/ projects themselves should be committed once added)
+ios/App/build/
+ios/App/Pods/
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
