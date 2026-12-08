@@ -36,6 +36,10 @@ export interface ModelSpec {
 
 export type TrailStyle = 'none' | 'wind' | 'spark' | 'fire' | 'plasma';
 
+/** Synthesized launch/impact sound family (see AudioService). */
+export type HitSound = 'thud' | 'crack' | 'bounce' | 'pock' | 'clack';
+export const HIT_SOUNDS: HitSound[] = ['thud', 'crack', 'bounce', 'pock', 'clack'];
+
 export interface TierConfig {
   /** Display name, e.g. "Nerf Foam Football". */
   projectileName: string;
@@ -86,6 +90,8 @@ export interface SportConfig {
   name: string;
   /** Emoji shown in the Sport Selector. */
   icon: string;
+  /** Launch/impact sound family: bat crack, kick thud, ball bounce, racket pock, stick clack. */
+  sound: HitSound;
   /** Surface kind label for the selector UI. */
   surface: 'turf' | 'court' | 'ice' | 'clay' | 'pitch' | 'sand' | 'grass';
   arena: ArenaTheme;

@@ -18,6 +18,7 @@ export const iceHockey: SportConfig = {
   id: 'ice-hockey',
   name: 'Ice Hockey',
   icon: '🏒',
+  sound: 'clack',
   surface: 'ice',
   arena: {
     turf: '#e8f6ff', turfAlt: '#d6eefc', lines: '#d62828', walls: '#ffffff',

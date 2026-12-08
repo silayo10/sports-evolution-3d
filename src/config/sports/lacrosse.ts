@@ -13,6 +13,7 @@ export const lacrosse: SportConfig = {
   id: 'lacrosse',
   name: 'Lacrosse',
   icon: '🥍',
+  sound: 'clack',
   surface: 'turf',
   arena: {
     turf: '#36a85a', turfAlt: '#2f9850', lines: '#ffffff', walls: '#3a0ca3',

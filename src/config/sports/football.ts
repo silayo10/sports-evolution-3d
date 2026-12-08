@@ -7,6 +7,7 @@ export const football: SportConfig = {
   id: 'football',
   name: 'Football',
   icon: '🏈',
+  sound: 'thud',
   surface: 'turf',
   arena: {
     turf: '#3fae4a',

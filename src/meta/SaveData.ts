@@ -29,6 +29,7 @@ export interface SaveState {
   trails: { owned: string[]; equipped: string };
   stats: Record<StatKey, number>;
   daily: DailyState;
+  settings: { sound: boolean; haptics: boolean };
 }
 
 export const SAVE_KEY = 'sports-evolution-3d:save';
@@ -56,6 +57,7 @@ export function freshSave(): SaveState {
     trails: { owned: ['tier'], equipped: 'tier' },
     stats: { knockouts: 0, x10Knockouts: 0, maxTier: 1, bestSquad: 1, maxLevel: 0, dailiesDone: 0, sportsWon: 0 },
     daily: { date: '', progress: 0, claimed: false },
+    settings: { sound: true, haptics: true },
   };
 }
 
@@ -97,6 +99,9 @@ export function loadSave(storage: KV | null = defaultStorage()): SaveState {
       if (typeof eq === 'string' && owned.has(eq)) s[k].equipped = eq;
     }
     for (const k of STAT_KEYS) s.stats[k] = Math.max(s.stats[k], int(raw.stats?.[k], 0, 1e9));
+    for (const k of ['sound', 'haptics'] as const) {
+      if (typeof raw.settings?.[k] === 'boolean') s.settings[k] = raw.settings[k];
+    }
     if (raw.daily && typeof raw.daily.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.daily.date)) {
       s.daily = { date: raw.daily.date, progress: int(raw.daily.progress, 0, 1e9), claimed: raw.daily.claimed === true };
     }

@@ -125,6 +125,8 @@ body { display: flex; align-items: center; justify-content: center; }
   background: radial-gradient(rgba(13, 20, 36, 0.15), rgba(13, 20, 36, 0.6));
 }
 .overlay.visible { opacity: 1; }
+/* A fading-out menu/results overlay must never eat touches meant for steering. */
+.overlay:not(.visible), .overlay:not(.visible) * { pointer-events: none !important; }
 .overlay .title {
   font-size: 48px; line-height: 0.95; color: #ffd23f; -webkit-text-stroke: 3px #111; paint-order: stroke fill;
   text-shadow: 0 5px 0 #111; transform: rotate(-4deg);
@@ -262,3 +264,54 @@ body { display: flex; align-items: center; justify-content: center; }
 .breakdown .total b { color: #ffd23f; }
 .overlay.results.lose .title { color: #ff8a8a; }
 .overlay .stats div { min-width: 70px; }
+
+/* ── Phase 5: settings, ad offers, mock ad ─ */
+.hud-settings {
+  position: absolute; right: 10px; top: calc(env(safe-area-inset-top) + 10px);
+  display: flex; gap: 6px; z-index: 3; pointer-events: auto;
+}
+.icon-btn {
+  width: 34px; height: 34px; border-radius: 50%; border: 3px solid #111; background: rgba(13, 20, 36, 0.7);
+  font-size: 15px; padding: 0; cursor: pointer; touch-action: manipulation;
+}
+.icon-btn.off { opacity: 0.45; filter: grayscale(1); }
+.ad-tier {
+  position: absolute; right: 10px; bottom: calc(env(safe-area-inset-bottom) + 18px); pointer-events: auto;
+  display: none; flex-direction: column; align-items: center; gap: 0; padding: 6px 10px; border-radius: 14px;
+  border: 3px solid #111; background: linear-gradient(#c77dff, #7b2cbf); color: #fff; font: inherit; font-weight: 900;
+  box-shadow: 0 4px 0 #111; cursor: pointer; touch-action: manipulation; animation: pulse 0.7s ease-in-out infinite alternate;
+}
+.ad-tier.visible { display: flex; }
+.ad-tier b { font-size: 16px; -webkit-text-stroke: 0.5px #111; }
+.ad-tier span { font-size: 10px; }
+.ad-play {
+  display: inline-block; background: #fff; color: #7b2cbf; border-radius: 6px; padding: 0 5px; font-size: 11px;
+}
+.double-btn {
+  pointer-events: auto; font: inherit; font-weight: 900; font-size: 20px; color: #fff; -webkit-text-stroke: 0.5px #111;
+  background: linear-gradient(#c77dff, #7b2cbf); border: 3px solid #111; border-radius: 12px; padding: 6px 18px;
+  box-shadow: 0 4px 0 #111; cursor: pointer; animation: pulse 0.7s ease-in-out infinite alternate;
+}
+.double-btn:disabled { background: #2fd46b; animation: none; }
+.breakdown .total em { font-style: normal; color: #c77dff; font-size: 14px; }
+.mock-ad {
+  position: absolute; inset: 0; z-index: 20; background: rgba(5, 8, 16, 0.92);
+  display: flex; align-items: center; justify-content: center; font-family: inherit;
+}
+.mock-ad-card {
+  width: 82%; background: #1b2a4a; border: 3px solid #111; border-radius: 16px; padding: 16px; color: #fff;
+  display: flex; flex-direction: column; gap: 10px; align-items: center; font-weight: 900;
+  font-family: 'Arial Rounded MT Bold', 'Trebuchet MS', system-ui, sans-serif;
+}
+.mock-ad-tag { font-size: 10px; color: #ffd23f; letter-spacing: 2px; }
+.mock-ad-title { font-size: 18px; text-align: center; }
+.mock-ad-video {
+  width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; display: flex; align-items: center; justify-content: center;
+  font-size: 48px; background: linear-gradient(135deg, #7b2cbf, #2f9bff); animation: pulse 0.8s infinite alternate;
+}
+.mock-ad-bar { width: 100%; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.2); overflow: hidden; }
+.mock-ad-bar > div { height: 100%; width: 0; background: #ffd23f; }
+.mock-ad-skip {
+  font: inherit; font-size: 11px; color: #aab; background: none; border: 2px solid #4a5568; border-radius: 8px;
+  padding: 4px 10px; cursor: pointer;
+}

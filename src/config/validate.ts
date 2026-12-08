@@ -1,4 +1,4 @@
-import type { ModelSpec, SportConfig } from './types';
+import { HIT_SOUNDS, type ModelSpec, type SportConfig } from './types';
 
 const SIZE_ARITY: Record<string, number> = {
   sphere: 1, capsule: 2, cone: 2, box: 3, cylinder: 3, torus: 2,
@@ -19,6 +19,7 @@ function checkModel(spec: ModelSpec, where: string, errors: string[]): void {
 export function validateSport(s: SportConfig): string[] {
   const errors: string[] = [];
   if (!s.id || !s.name || !s.icon) errors.push('missing id/name/icon');
+  if (!HIT_SOUNDS.includes(s.sound)) errors.push(`bad sound ${s.sound}`);
   for (const [k, v] of Object.entries(s.arena)) {
     if (!HEX.test(v)) errors.push(`arena.${k}: bad color ${v}`);
   }

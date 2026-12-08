@@ -14,6 +14,8 @@ export class FireSystem {
   private cooldown = 0;
   private cursor = 0;
   shotsFired = 0;
+  /** Called once per volley (sound hook). */
+  onVolley: (() => void) | null = null;
   /** When set (boss fight), shots arc toward this point instead of flying flat. */
   aim: THREE.Vector3 | null = null;
 
@@ -41,6 +43,7 @@ export class FireSystem {
     const shooters = 1 + this.squad.followerCount;
     const k = Math.min(shooters, MAX_VOLLEY);
     const damage = (this.tier.damage * count) / k;
+    this.onVolley?.();
     for (let j = 0; j < k; j++) {
       const idx = (this.cursor + j) % shooters;
       if (idx === 0) {

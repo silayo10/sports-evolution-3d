@@ -59,6 +59,9 @@ src/
                      ramp.ts (pure ramp geometry + multipliers)
   meta/              Upgrades.ts (pure costs/effects), SaveData.ts (v2 save: per-sport levels, cosmetics, stats, daily;
                      migrates v1), cosmetics.ts (unlock/buy/equip, applySkin), daily.ts (seeded daily challenge)
+  services/          AudioService.ts (Web Audio synth SFX + engine/crowd loops), HapticsService.ts (@capacitor/haptics
+                     behind an injectable backend), AdService.ts (rewarded-ad interface, MockAdService + DOM UI,
+                     createAdService() = the one swap point for AdMob/AppLovin), throttle.ts
   fx/                Particles.ts (one instanced burst mesh), Trails.ts (additive ribbon streaks), PopupText.ts (DOM floating text)
   config/            types.ts (schema), sportsConfig.ts (registry of 11), validate.ts, sports/<id>.ts (one per sport),
                      sports/parts.ts (model builders + makeTiers stat curve), cosmetics.ts (ball skins + trail data),
@@ -66,9 +69,9 @@ src/
   ui/                Hud.ts (coins, level, gauge, tier card, squad badge, boss bar, multiplier, banner, flash,
                      tabbed menu: Upgrades / Sports / Skins + daily card, results breakdown), format.ts
 tests/               Vitest: config schema (all sports), DPS balance, gate math, evolution, levels, economy, ramp,
-                     upgrades, save v1→v2 migration, cosmetics, daily challenge, input, viewport
+                     upgrades, save v1→v2 migration, cosmetics, daily challenge, services (audio no-op, haptics
+                     throttle/toggle, mock ads, settings), input, viewport
 ```
-Planned later: `services/{AudioService,HapticsService,AdService}.ts`.
 
 ## Architecture rules
 - **World axes:** player runs toward **-Z**; +X is right; Y is up. Models face -Z. Track half-width = `TRACK_HALF_WIDTH` (4).
@@ -138,9 +141,27 @@ Planned later: `services/{AudioService,HapticsService,AdService}.ts`.
   kinds keep the best value; `knockouts` accumulates. Reward is claimed manually from the menu card.
 - **Bosses face the runner:** boss specs are authored front = −Z like everything else; `Boss` rotates them 180°.
 
+## Mobile polish & monetization (Phase 5)
+- **Audio:** everything is synthesized (no files). `AudioService` is a silent no-op until `unlock()`, which `Game` calls
+  from a capture-phase `pointerdown` on `#frame` (iOS only allows audio after a gesture). Each sport sets
+  `sound: HitSound` (`thud` kick, `crack` bat, `bounce` ball, `pock` racket/club, `clack` stick); tiers ≥ 3 add a whoosh.
+  Busy sounds are throttled (`Throttle`), volleys play at most ~11/s. Loops: crowd murmur (menu 0.4, run 1) and an
+  engine hum for tiers 4–5. The context suspends when the tab is hidden.
+- **Haptics:** `HapticsService` wraps `@capacitor/haptics` (native Taptic/vibrator; on the web the plugin uses
+  `navigator.vibrate`, i.e. Android browsers buzz, iOS Safari is silent). Calls are throttled and can never throw.
+  Event map: gate light/medium, tier-up heavy+success, obstacle smash light, runner hit heavy+error, knockout success.
+- **Settings:** `save.settings.{sound,haptics}` with 🔊 / 📳 toggles top-right of the HUD (always visible).
+- **Ads:** game code only uses `AdService` (`isRewardedReady`, `showRewardedVideo` → `{rewarded, reason}`).
+  Placements: `double_coins` (results button; coins are banked first, the ad adds the same total again) and
+  `free_tier_upgrade` (mid-run button between 30 m and 40 m before the finish, once per run *when rewarded*;
+  skipping keeps the offer). `Game.paused` freezes gameplay while an ad is up. To go live, implement `AdService`
+  for AdMob/AppLovin (contract in `services/AdService.ts`) and return it from `createAdService()`.
+- **Touch rule:** UI inside the HUD that should not steer must `stopPropagation()` on `pointerdown`; hidden overlays
+  get `pointer-events: none` via `.overlay:not(.visible) *` (a fading menu once swallowed steering drags).
+
 ## How to add a new sport
 1. Create `src/config/sports/<id>.ts` exporting a `SportConfig` (copy one like `soccer.ts`; use `parts.ts` builders).
-2. Fill `icon` (emoji), `arena` colors, 5 tier drafts via `makeTiers(drafts, fireRates, speeds)`, **exactly 3 obstacles**
+2. Fill `icon` (emoji), `sound` (hit sound family), `arena` colors, 5 tier drafts via `makeTiers(drafts, fireRates, speeds)`, **exactly 3 obstacles**
    (0 light, 1 small, 2 heavy/wide), and a boss (front = −Z; it gets scaled to ~9 wide / ≤ 4.6 tall).
    Projectile part 0 must be the ball body (skins recolor it). Tier 5 automatically gets AoE.
 3. Append it to `SPORTS` in `src/config/sportsConfig.ts`.
@@ -199,18 +220,25 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [x] 7 ball skins + 6 trails (coins or achievements), menu preview fire
 - [x] Daily Challenge card (7 seeded challenge types, claimable reward), progress line + NEW! unlocks on results
 
-### Phase 5 — Mobile Polish & Monetization Hooks
-- [ ] Web Audio synthesized SFX
-- [ ] HapticsService (@capacitor/haptics, web no-op)
-- [ ] AdService interface + mock (2x coins, free mid-run tier upgrade)
+### Phase 5 — Mobile Polish & Monetization Hooks ✅
+- [x] Web Audio synthesized SFX: 5 per-sport hit families, whooshes, gate jingles, tier-up fanfare, shatter, coin,
+      oof, referee whistle, crowd roar + murmur loop, band blips, knockout boom, jet/plasma engine hum, ka-ching
+- [x] HapticsService (@capacitor/haptics; web vibrate where supported) wired to gameplay events
+- [x] Sound / vibration toggles persisted in the save
+- [x] AdService interface + MockAdService (fake countdown video, skip = no reward):
+      2× end-of-run coins, free mid-run tier upgrade (gameplay pauses during the ad)
+- [x] Fixed: hidden menu overlay swallowed steering drags in the lower screen (regression from Phase 4)
 
-**Next up:** Phase 5 — `services/AudioService.ts` (Web Audio synth: per-sport hit sounds could key off `SportConfig`),
-`services/HapticsService.ts` (@capacitor/haptics, web no-op; unlock audio on the first `DragInput.onPress`),
-`services/AdService.ts` interface + mock: 2× coins button on results, free mid-run tier upgrade (`Game.setTier`).
+**Next up (post-roadmap):** enable GitHub Pages + merge to `main` for phone playtests; on a Mac run
+`npm run build:native`, `npx cap add ios`, `npx cap add android`; real ad adapter (`@capacitor-community/admob` or
+AppLovin MAX) behind `createAdService()`; tune audio levels and haptic intensity on real devices.
 
 ### Known notes
 - `npm audit` flags `tar` via `@capacitor/cli` (dev-only tooling, not shipped in the game bundle).
-- Bundle is ~640 KB (~160 KB gzip), mostly Three.js; fine for now, code-split later if needed.
+- Bundle is ~670 KB (~174 KB gzip), mostly Three.js; fine for now, code-split later if needed.
+- Phase 5 browser test instruments `AudioContext.prototype.createOscillator/createBufferSource` and
+  `navigator.vibrate` to prove sounds/haptics fire (headless Chromium cannot be listened to). Pulsing buttons need
+  Playwright `click({ force: true })`.
 - Automated playtests: the start tap must land on open track (≈ y 390 of an 844-tall viewport), not the daily card or
   panel, which deliberately swallow presses.
 - Tier-up disposes the old projectile pool, so in-flight shots vanish under the flash (intentional for now).

@@ -16,6 +16,7 @@ export const fieldHockey: SportConfig = {
   id: 'field-hockey',
   name: 'Field Hockey',
   icon: '🏑',
+  sound: 'clack',
   surface: 'turf',
   arena: {
     turf: '#1f6fd1', turfAlt: '#1a63bd', lines: '#ffffff', walls: '#0b2545',

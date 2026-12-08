@@ -13,6 +13,7 @@ export const baseball: SportConfig = {
   id: 'baseball',
   name: 'Baseball',
   icon: '⚾',
+  sound: 'crack',
   surface: 'grass',
   arena: {
     turf: '#4caf50', turfAlt: '#43a047', lines: '#ffffff', walls: '#1e4d2b',

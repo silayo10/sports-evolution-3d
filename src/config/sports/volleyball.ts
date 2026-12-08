@@ -20,6 +20,7 @@ export const volleyball: SportConfig = {
   id: 'volleyball',
   name: 'Volleyball',
   icon: '🏐',
+  sound: 'bounce',
   surface: 'sand',
   arena: {
     turf: '#f2d16b', turfAlt: '#e8c55a', lines: '#1d4ed8', walls: '#0077b6',

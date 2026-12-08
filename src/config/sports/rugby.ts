@@ -23,6 +23,7 @@ export const rugby: SportConfig = {
   id: 'rugby',
   name: 'Rugby',
   icon: '🏉',
+  sound: 'thud',
   surface: 'grass',
   arena: {
     turf: '#4f9a3a', turfAlt: '#468c33', lines: '#ffffff', walls: '#1b1b1b',

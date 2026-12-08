@@ -18,6 +18,7 @@ export const tennis: SportConfig = {
   id: 'tennis',
   name: 'Tennis',
   icon: '🎾',
+  sound: 'pock',
   surface: 'clay',
   arena: {
     turf: '#d2693c', turfAlt: '#c45f34', lines: '#ffffff', walls: '#1b5e3c',

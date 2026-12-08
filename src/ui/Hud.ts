@@ -79,6 +79,8 @@ export interface ResultsView {
   level: number;
   daily: string;
   unlocks: string[];
+  /** Offer the rewarded-ad 2× coins button. */
+  doubleOffer: boolean;
 }
 
 const COIN = '<i class="coin"></i>';
@@ -109,6 +111,10 @@ export class Hud {
   private readonly mult: HTMLElement;
   private readonly flyers: HTMLElement[] = [];
   private flyCursor = 0;
+  private readonly soundBtn: HTMLButtonElement;
+  private readonly hapticsBtn: HTMLButtonElement;
+  private readonly adTier: HTMLButtonElement;
+  private adTierVisible = false;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -118,6 +124,11 @@ export class Hud {
         <div class="coin-pill" id="coin-pill">${COIN}<span id="coins">0</span></div>
         <div class="level-pill" id="level-pill">LEVEL 1</div>
       </div>
+      <div class="hud-settings">
+        <button class="icon-btn" id="btn-sound" aria-label="Sound"></button>
+        <button class="icon-btn" id="btn-haptics" aria-label="Vibration"></button>
+      </div>
+      <button class="ad-tier" id="ad-tier"><span class="ad-play">▶</span><b>FREE</b><span>TIER UP</span></button>
       <div class="boss-bar" id="boss-bar"><div class="boss-name" id="boss-name"></div>
         <div class="boss-track"><div class="boss-fill" id="boss-fill"></div></div></div>
       <div class="mult-badge" id="mult-badge"></div>
@@ -155,12 +166,42 @@ export class Hud {
     this.bossFill = q('boss-fill');
     this.bossName = q('boss-name');
     this.mult = q('mult-badge');
+    this.soundBtn = q('btn-sound') as HTMLButtonElement;
+    this.hapticsBtn = q('btn-haptics') as HTMLButtonElement;
+    this.adTier = q('ad-tier') as HTMLButtonElement;
+    for (const b of [this.soundBtn, this.hapticsBtn, this.adTier]) {
+      b.addEventListener('pointerdown', (e) => e.stopPropagation()); // never steer / start a run
+    }
     for (let i = 0; i < FLY_POOL; i++) {
       const el = document.createElement('i');
       el.className = 'coin coin-fly';
       root.appendChild(el);
       this.flyers.push(el);
     }
+  }
+
+  /** Sound / vibration toggles (top-right, always available). */
+  bindSettings(onSound: () => void, onHaptics: () => void): void {
+    this.soundBtn.addEventListener('click', onSound);
+    this.hapticsBtn.addEventListener('click', onHaptics);
+  }
+
+  setSettings(sound: boolean, haptics: boolean): void {
+    this.soundBtn.textContent = sound ? '🔊' : '🔇';
+    this.soundBtn.classList.toggle('off', !sound);
+    this.hapticsBtn.textContent = '📳';
+    this.hapticsBtn.classList.toggle('off', !haptics);
+  }
+
+  /** Mid-run rewarded-ad offer. */
+  bindAdTier(onClick: () => void): void {
+    this.adTier.addEventListener('click', onClick);
+  }
+
+  setAdTier(visible: boolean): void {
+    if (visible === this.adTierVisible) return;
+    this.adTierVisible = visible;
+    this.adTier.classList.toggle('visible', visible);
   }
 
   setCoins(n: number): void {
@@ -339,7 +380,7 @@ export class Hud {
     }).join('')}</div>`;
   }
 
-  showResults(r: ResultsView): void {
+  showResults(r: ResultsView, onDouble?: () => void): void {
     const bossLine = r.knockout
       ? `<div><span>Boss knockout ×${r.multiplier}</span><b>${COIN}${fmt(r.bossCoins)}</b></div>`
       : `<div><span>Boss damage ${r.damagePct}%</span><b>${COIN}${fmt(r.bossCoins)}</b></div>`;
@@ -354,13 +395,30 @@ export class Hud {
         <div><span>Obstacles ${r.obstaclesDestroyed}/${r.obstaclesTotal}</span><b>${COIN}${fmt(r.obstacleCoins)}</b></div>
         ${bossLine}
         <div><span>Income bonus</span><b>×${r.income.toFixed(2)}</b></div>
-        <div class="total"><span>TOTAL</span><b>${COIN}${fmt(r.total)}</b></div>
+        <div class="total"><span>TOTAL</span><b id="r-total">${COIN}${fmt(r.total)}</b></div>
       </div>
+      ${r.doubleOffer ? `<button class="double-btn" id="double-btn"><span class="ad-play">▶</span> 2× COINS</button>` : ''}
       <div class="result-extra">${r.daily ? `<div class="r-daily">${r.daily}</div>` : ''}
         ${r.unlocks.map((u) => `<div class="r-unlock">NEW! ${u}</div>`).join('')}</div>
       <div class="cta">TAP TO CONTINUE</div>`;
     this.overlay.className = `overlay visible results ${r.knockout ? 'win' : 'lose'}`;
     this.root.classList.add('in-menu');
+    const dbl = this.overlay.querySelector<HTMLButtonElement>('#double-btn');
+    if (dbl && onDouble) {
+      dbl.addEventListener('pointerdown', (e) => e.stopPropagation());
+      dbl.addEventListener('click', () => onDouble());
+    }
+  }
+
+  /** After the 2× coins ad pays out. */
+  markDoubled(total: number): void {
+    const t = this.overlay.querySelector('#r-total');
+    if (t) t.innerHTML = `${COIN}${fmt(total)} <em>×2</em>`;
+    const b = this.overlay.querySelector<HTMLButtonElement>('#double-btn');
+    if (b) {
+      b.textContent = 'DOUBLED! ✓';
+      b.disabled = true;
+    }
   }
 
   hideOverlay(): void {

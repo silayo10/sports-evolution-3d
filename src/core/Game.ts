@@ -33,6 +33,10 @@ import { Trails } from '../fx/Trails';
 import { PopupText } from '../fx/PopupText';
 import { Hud, type CosmeticCard, type MenuTab } from '../ui/Hud';
 import { fmt } from '../ui/format';
+import { AudioService } from '../services/AudioService';
+import { HapticsService } from '../services/HapticsService';
+import { createAdService, type AdService } from '../services/AdService';
+import { RAMP_BANDS } from '../systems/ramp';
 import { Loop } from './Loop';
 import { Time } from './Time';
 
@@ -98,6 +102,14 @@ export class Game {
   private bossPopupT = 0;
   private runMaxTier = 0;
   private menuTab: MenuTab = 'upgrades';
+  readonly audio = new AudioService();
+  readonly haptics = new HapticsService();
+  private readonly ads: AdService;
+  /** Gameplay frozen (rewarded ad on screen). */
+  private paused = false;
+  private adTierUsed = false;
+  private lastRunTotal = 0;
+  private doubled = false;
   private daily: DailyChallenge;
   private readonly tmp = new THREE.Vector3();
 
@@ -107,6 +119,17 @@ export class Game {
     this.input = new DragInput(frame, TRACK_HALF_WIDTH);
     this.hud = new Hud(hudRoot);
     this.input.onPress = () => this.onPress();
+    // Capture phase: runs before UI buttons stop propagation, so any first tap unlocks audio (iOS rule).
+    frame.addEventListener('pointerdown', () => this.audio.unlock(), { capture: true });
+    this.ads = createAdService(frame);
+    this.audio.setEnabled(this.save.settings.sound);
+    this.haptics.enabled = this.save.settings.haptics;
+    this.hud.setSettings(this.save.settings.sound, this.save.settings.haptics);
+    this.hud.bindSettings(
+      () => this.toggleSetting('sound'),
+      () => this.toggleSetting('haptics'),
+    );
+    this.hud.bindAdTier(() => void this.claimAdTier());
 
     this.squad = new Squad(this.scene);
     this.particles = new Particles(this.scene);
@@ -150,6 +173,59 @@ export class Game {
     const tier = sport.tiers[0];
     this.pool ??= new ProjectilePool(this.scene, tier.projectile);
     this.fire = new FireSystem(this.player, this.squad, this.pool, tier);
+    this.fire.onVolley = () => {
+      if (this.state === 'run' || this.state === 'boss') this.audio.shoot(this.sport.sound, this.run.tier);
+    };
+  }
+
+  private toggleSetting(key: 'sound' | 'haptics'): void {
+    const st = this.save.settings;
+    st[key] = !st[key];
+    writeSave(this.save);
+    this.audio.setEnabled(st.sound);
+    this.haptics.enabled = st.haptics;
+    this.hud.setSettings(st.sound, st.haptics);
+    this.audio.click();
+    this.haptics.selection();
+  }
+
+  /** Engine hum scales with the high tiers, only while running. */
+  private updateEngine(): void {
+    const active = this.state === 'run' || this.state === 'boss';
+    this.audio.setEngine(active ? Math.max(0, (this.run.tier - 2) / 2) : 0);
+  }
+
+  /** Rewarded ad: free mid-run tier upgrade (once per run). */
+  private async claimAdTier(): Promise<void> {
+    if (this.state !== 'run' || this.paused || this.adTierUsed || this.run.tier >= MAX_TIER) return;
+    this.paused = true;
+    this.hud.setAdTier(false);
+    this.audio.setEngine(0);
+    const res = await this.ads.showRewardedVideo('free_tier_upgrade');
+    this.paused = false;
+    if (res.rewarded && this.state === 'run') {
+      this.adTierUsed = true;
+      this.popups.spawn(this.tmp.copy(this.player.position).setY(3), 'FREE TIER UP!', 'tech', 1.2);
+      this.addXp(xpToNextTier(this.run.xp));
+    }
+    this.updateEngine();
+  }
+
+  /** Rewarded ad on the results screen: doubles the coins just banked. */
+  private async claimDouble(): Promise<void> {
+    if (this.state !== 'results' || this.doubled || this.paused) return;
+    this.paused = true;
+    const res = await this.ads.showRewardedVideo('double_coins');
+    this.paused = false;
+    if (!res.rewarded || this.doubled) return;
+    this.doubled = true;
+    this.save.coins += this.lastRunTotal;
+    writeSave(this.save);
+    this.hud.setCoins(this.save.coins);
+    this.hud.markDoubled(this.lastRunTotal * 2);
+    this.audio.buy();
+    this.haptics.notify('success');
+    this.resultsT = 0.5; // small grace so the reward tap can't also dismiss the screen
   }
 
   private selectSport(id: string): void {
@@ -201,7 +277,12 @@ export class Game {
     this.mult = 1;
     this.endT = 0;
     this.hud.hideBoss();
+    this.hud.setAdTier(false);
+    this.adTierUsed = false;
+    this.paused = false;
     this.applyUpgradesToRun();
+    this.audio.setEngine(0);
+    this.audio.setCrowd(0.4);
     this.hud.setDistance(0, 0);
     this.state = 'menu';
     this.showMenu();
@@ -267,7 +348,7 @@ export class Game {
       },
       {
         onBuy: (id) => this.buy(id),
-        onTab: (tab) => { this.menuTab = tab; this.showMenu(); },
+        onTab: (tab) => { this.menuTab = tab; this.audio.click(); this.showMenu(); },
         onSport: (id) => this.selectSport(id),
         onCosmetic: (kind, id) => this.equipCosmetic(kind, id),
         onClaim: () => this.claimDaily(),
@@ -279,6 +360,8 @@ export class Game {
     if (this.state !== 'menu' || !buyOrEquip(this.save, kind, id)) return;
     writeSave(this.save);
     this.setTier(this.run.tier, false);
+    this.audio.buy();
+    this.haptics.selection();
     const p = this.tmp.copy(this.player.position).setY(2.2);
     this.particles.burst(p, GOLD, { count: 20, speed: 5, up: 3, size: 0.18 });
     this.showMenu();
@@ -291,6 +374,8 @@ export class Game {
     this.save.coins += this.daily.reward;
     this.save.stats.dailiesDone++;
     writeSave(this.save);
+    this.audio.buy();
+    this.haptics.notify('success');
     const p = this.tmp.copy(this.player.position).setY(2.4);
     this.particles.burst(p, GOLD, { count: 40, speed: 8, up: 5, size: 0.24 });
     this.hud.flash('tier');
@@ -301,6 +386,8 @@ export class Game {
     if (this.state !== 'menu' || !tryBuy(this.save, id)) return;
     writeSave(this.save);
     this.applyUpgradesToRun();
+    this.audio.buy();
+    this.haptics.selection();
     const p = this.tmp.copy(this.player.position).setY(2.6);
     this.particles.burst(p, GOLD, { count: 24, speed: 6, up: 3, size: 0.2 });
     this.player.bounce(0.8);
@@ -313,6 +400,9 @@ export class Game {
       this.pool.clear(); // drop menu preview shots
       this.hud.hideOverlay();
       this.hud.setCoins(0);
+      this.audio.setCrowd(1);
+      this.updateEngine();
+      this.haptics.impact('light');
     } else if (this.state === 'results' && this.resultsT > 1) {
       this.reset();
     }
@@ -320,6 +410,10 @@ export class Game {
 
   private enterBoss(): void {
     this.state = 'boss';
+    this.hud.setAdTier(false);
+    this.audio.whistle();
+    this.audio.roar(0.7);
+    this.haptics.impact('medium');
     this.endT = 0;
     this.fire.aim = this.boss!.aimPoint;
     this.cameraRig.setZoom(1);
@@ -344,6 +438,10 @@ export class Game {
     this.time.slowMo(0.3, 1.2);
     this.cameraRig.addShake(1);
     this.fire.aim = null;
+    this.audio.knockout();
+    this.audio.setEngine(0);
+    this.haptics.impact('heavy');
+    this.haptics.notify('success');
   }
 
   private finishRun(knockout: boolean): void {
@@ -388,7 +486,12 @@ export class Game {
     const after = [...unlockedIds(save, 'skins'), ...unlockedIds(save, 'trails')];
     const unlocks = after.filter((id) => !before.includes(id)).map((id) => names.get(id) ?? id);
     writeSave(save);
+    this.lastRunTotal = total;
+    this.doubled = false;
     this.state = 'results';
+    this.audio.setEngine(0);
+    this.audio.setCrowd(0.4);
+    if (!knockout) this.haptics.notify('warning');
     this.resultsT = 0;
     this.hud.hideBoss();
     this.hud.setCoins(this.save.coins);
@@ -397,7 +500,8 @@ export class Game {
       obstacleCoins: this.run.coins, obstaclesDestroyed: this.obstacles.destroyedCount,
       obstaclesTotal: this.obstacles.total, bossCoins: bc, income, total,
       count: this.run.count, tier: this.run.tier, level: clearedLevel, daily: dailyLine, unlocks,
-    });
+      doubleOffer: total > 0 && this.ads.isRewardedReady('double_coins'),
+    }, () => void this.claimDouble());
   }
 
   // ── evolution ─────────────────────────────────────────────
@@ -440,6 +544,10 @@ export class Game {
   private tierUp(index: number): void {
     this.setTier(index, true);
     this.runMaxTier = Math.max(this.runMaxTier, index);
+    this.audio.tierUp();
+    this.haptics.impact('heavy');
+    this.haptics.notify('success');
+    this.updateEngine();
     const p = this.tmp.copy(this.player.position).setY(this.player.position.y + 1.3);
     this.particles.burst(p, GOLD, { count: 40, speed: 11, ring: true, up: 1, size: 0.25, gravity: 4 });
     this.particles.burst(p, '#ffffff', { count: 30, speed: 7, up: 4, size: 0.2 });
@@ -489,6 +597,9 @@ export class Game {
         break;
     }
     this.particles.burst(at, g.color, { count: 36, speed: 9, size: 0.25 });
+    this.audio.gate(good);
+    this.haptics.impact(good ? 'light' : 'medium');
+    if (!good) this.haptics.notify('warning');
     this.player.bounce(good ? 0.6 : 1);
     this.time.freeze(good ? 0.035 : 0.06);
     this.cameraRig.addShake(good ? 0.18 : 0.4);
@@ -504,6 +615,7 @@ export class Game {
     }
     const crit = Math.random() < CRIT_CHANCE;
     g.registerHit(crit);
+    this.audio.tick();
     if (g.op === 'tech' && g.hp <= 0) {
       const at = g.center;
       g.dismiss();
@@ -523,6 +635,7 @@ export class Game {
     if (crit && this.clock - this.lastCrit > 0.3) {
       this.lastCrit = this.clock;
       this.popups.spawn(at, 'CRIT!', 'crit', 0.6);
+      this.audio.crit();
     }
   }
 
@@ -550,7 +663,10 @@ export class Game {
   private onObstacleHit(o: Obstacle, p: Projectile, killed: boolean): void {
     if (killed) {
       this.onObstacleDestroyed(o);
-    } else if (this.sparkBudget-- > 0) {
+    } else {
+      this.audio.tick();
+    }
+    if (!killed && this.sparkBudget-- > 0) {
       this.particles.burst(p.pos, o.colors[0], { count: 3, speed: 4, size: 0.15, life: 0.3, up: 1 });
     }
     const aoe = this.tierConfig.aoeRadius ?? 0;
@@ -569,6 +685,9 @@ export class Game {
     this.popups.spawn(at.clone().setY(o.height + 0.5), `+${coins}`, 'coin', 0.8);
     const s = this.toScreen(at);
     this.hud.flyCoins(s.x, s.y, Math.ceil(coins / 4));
+    this.audio.shatter();
+    this.audio.coin();
+    this.haptics.impact('light');
     this.cameraRig.addShake(0.12);
     this.time.freeze(0.02);
   }
@@ -586,6 +705,9 @@ export class Game {
     this.time.freeze(0.07);
     this.player.bounce(1.3);
     this.stumble = 0.5;
+    this.audio.oof();
+    this.haptics.impact('heavy');
+    this.haptics.notify('error');
   }
 
   // ── boss ──────────────────────────────────────────────────
@@ -605,6 +727,7 @@ export class Game {
         }
         this.critPopup(crit, p.pos);
         this.pool.releaseAt(i);
+        this.audio.bossHit();
         if (boss.hit(dmg)) {
           this.onBossKilled();
           break;
@@ -631,6 +754,11 @@ export class Game {
   }
 
   private update(realDt: number): void {
+    if (this.paused) {
+      this.hud.update(realDt);
+      this.cameraRig.update(realDt, this.player.position);
+      return;
+    }
     const dt = this.time.step(realDt);
     this.clock += realDt;
     this.sparkBudget = 10;
@@ -653,6 +781,10 @@ export class Game {
         const { x, z } = this.player.position;
         this.gates.update(dt, this.pool, x, z, prevZ);
         this.obstacles.update(dt, this.pool, x, z, prevZ, this.tierConfig.aoeRadius ?? 0);
+        this.hud.setAdTier(
+          !this.adTierUsed && this.run.tier < MAX_TIER && this.distance > 30 && this.distance < this.level.length - 40
+            && this.ads.isRewardedReady('free_tier_upgrade'),
+        );
         if (this.distance >= this.level.length) this.enterBoss();
         break;
       }
@@ -667,6 +799,8 @@ export class Game {
         if (m !== this.mult) {
           this.mult = m;
           this.hud.setMultiplier(m, BAND_COLORS[m] ?? GOLD);
+          this.audio.band(RAMP_BANDS.indexOf(m as (typeof RAMP_BANDS)[number]));
+          this.haptics.impact('medium');
           this.popups.spawn(this.tmp.copy(this.player.position).setY(this.player.position.y + 2.8), `×${m}`, 'tier', 0.8);
           this.cameraRig.addShake(0.15);
         }

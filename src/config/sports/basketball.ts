@@ -19,6 +19,7 @@ export const basketball: SportConfig = {
   id: 'basketball',
   name: 'Basketball',
   icon: '🏀',
+  sound: 'bounce',
   surface: 'court',
   arena: {
     turf: '#d9a066', turfAlt: '#cf9558', lines: '#ffffff', walls: '#3b1f5c',

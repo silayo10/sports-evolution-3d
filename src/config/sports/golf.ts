@@ -16,6 +16,7 @@ export const golf: SportConfig = {
   id: 'golf',
   name: 'Golf',
   icon: '⛳',
+  sound: 'pock',
   surface: 'grass',
   arena: {
     turf: '#7cc95a', turfAlt: '#6dbb4c', lines: '#f6f1d1', walls: '#2f6b2a',
