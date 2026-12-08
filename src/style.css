@@ -177,16 +177,38 @@ body { display: flex; align-items: center; justify-content: center; }
 .popup-coin { color: #ffd23f; font-size: 24px; }
 .popup-dmg { color: #fff; font-size: 22px; -webkit-text-stroke: 2px #8b0000; }
 
-/* ── shop ───────────────────────────────── */
-.overlay.menu { justify-content: flex-start; padding-top: 18%; }
-.overlay.menu .cta { margin-top: 18px; }
-.shop {
-  position: absolute; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 10px);
-  display: grid; grid-template-columns: 1fr 1fr; gap: 6px; pointer-events: auto;
+/* ── menu: title, daily, tabbed panel ──── */
+.overlay.menu { justify-content: flex-start; padding-top: calc(env(safe-area-inset-top) + 64px); gap: 8px; }
+.overlay .title.small { font-size: 34px; }
+.overlay.menu .cta { margin-top: 6px; font-size: 20px; }
+.daily {
+  width: 88%; background: rgba(13, 20, 36, 0.82); border: 3px solid #111; border-radius: 12px;
+  padding: 6px 10px; pointer-events: auto; text-align: left; box-shadow: 0 3px 0 #111;
 }
+.daily-head { font-size: 10px; color: #ffd23f; letter-spacing: 1px; }
+.daily-text { font-size: 13px; margin: 1px 0 4px; }
+.daily-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.daily-bar { flex: 1; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
+.daily-bar > div { height: 100%; background: linear-gradient(90deg, #2fd46b, #ffd23f); }
+.daily-count { color: #bff4ff; }
+.daily-done { color: #2fd46b; }
+.claim, .tab, .buy, .cos-btn, .sport-card {
+  font: inherit; font-weight: 900; color: #fff; border: 3px solid #111; cursor: pointer; touch-action: manipulation;
+}
+.claim { background: linear-gradient(#ffe066, #e0a000); border-radius: 8px; padding: 2px 8px; font-size: 12px; animation: pulse 0.7s infinite alternate; }
+.panel {
+  position: absolute; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 8px);
+  background: rgba(13, 20, 36, 0.88); border: 3px solid #111; border-radius: 14px; pointer-events: auto;
+  box-shadow: 0 4px 0 #111; overflow: hidden;
+}
+.tabs { display: grid; grid-template-columns: repeat(3, 1fr); }
+.tab { background: #2d3142; border-width: 0 0 3px 0; padding: 7px 0; font-size: 13px; color: #aab; border-radius: 0; }
+.tab.on { background: transparent; color: #ffd23f; border-bottom-color: transparent; }
+.tab-body { max-height: 40vh; max-height: min(40vh, 290px); overflow-y: auto; padding: 8px; -webkit-overflow-scrolling: touch; }
+.shop { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .card {
-  background: rgba(13, 20, 36, 0.82); border: 3px solid #111; border-radius: 12px; padding: 5px 6px 5px;
-  display: flex; flex-direction: column; align-items: center; gap: 2px; box-shadow: 0 4px 0 #111;
+  background: rgba(255, 255, 255, 0.06); border-radius: 10px; padding: 5px 6px;
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
 }
 .card-name { font-size: 12px; color: #ffd23f; text-shadow: 0 2px 0 #111; }
 .card-effect { font-size: 15px; }
@@ -194,13 +216,40 @@ body { display: flex; align-items: center; justify-content: center; }
 .card .pips { display: flex; gap: 2px; margin: 1px 0 3px; }
 .card .pips i { width: 8px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.2); }
 .card .pips i.on { background: #2fd46b; }
-.buy {
-  font: inherit; font-weight: 900; font-size: 16px; color: #fff; -webkit-text-stroke: 0.5px #111;
-  background: linear-gradient(#5ce07f, #26a84a); border: 3px solid #111; border-radius: 10px; padding: 2px 8px;
-  width: 100%; box-shadow: 0 3px 0 #111; touch-action: manipulation; cursor: pointer;
+.buy, .cos-btn {
+  font-size: 14px; -webkit-text-stroke: 0.5px #111; background: linear-gradient(#5ce07f, #26a84a);
+  border-radius: 9px; padding: 2px 8px; width: 100%; box-shadow: 0 3px 0 #111;
 }
-.buy:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #111; }
-.buy:disabled { background: #4a5568; color: #aab; }
+.buy:active:not(:disabled), .cos-btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #111; }
+.buy:disabled, .cos-btn:disabled { background: #4a5568; color: #aab; }
+.sport-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.sport-card {
+  display: flex; flex-direction: column; align-items: center; gap: 0; padding: 5px 2px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06); border-color: transparent;
+}
+.sport-card.on { border-color: #ffd23f; background: rgba(255, 210, 63, 0.18); }
+.sport-icon { font-size: 26px; line-height: 1.1; }
+.sport-name { font-size: 9.5px; white-space: nowrap; }
+.sport-lv { font-size: 9px; color: #bff4ff; }
+.cos-head { font-size: 11px; color: #ffd23f; margin: 2px 2px 4px; letter-spacing: 1px; }
+.cos-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px; }
+.cos-card {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 4px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.cos-card.equipped { outline: 3px solid #ffd23f; }
+.cos-card.locked { opacity: 0.75; }
+.swatch { width: 34px; height: 34px; border-radius: 50%; border: 3px solid #111; }
+.cos-name { font-size: 11px; }
+.cos-hint { font-size: 8.5px; color: #bff4ff; text-align: center; line-height: 1.1; }
+.cos-btn { font-size: 11px; padding: 2px 4px; }
+.cos-card.equipped .cos-btn:disabled { background: #ffd23f; color: #111; -webkit-text-stroke: 0; }
+.result-extra { display: flex; flex-direction: column; gap: 4px; align-items: center; }
+.r-daily { font-size: 13px; color: #bff4ff; text-shadow: 0 2px 0 #111; }
+.r-unlock {
+  font-size: 16px; color: #ffd23f; background: rgba(13, 20, 36, 0.8); border: 3px solid #111; border-radius: 10px;
+  padding: 3px 10px; animation: pulse 0.6s infinite alternate;
+}
 
 /* ── results breakdown ──────────────────── */
 .breakdown {

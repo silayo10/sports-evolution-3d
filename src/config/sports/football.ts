@@ -6,6 +6,7 @@ const HALF_PI = Math.PI / 2;
 export const football: SportConfig = {
   id: 'football',
   name: 'Football',
+  icon: '🏈',
   surface: 'turf',
   arena: {
     turf: '#3fae4a',

@@ -107,6 +107,7 @@ export class ProjectilePool {
         case 'spiral': p.rot.z += dt * 22; break;
         case 'wobble': p.rot.z += dt * 9; p.rot.x = Math.sin(p.age * 14) * 0.3; break;
         case 'tumble': p.rot.x -= dt * 14; break;
+        case 'flat': p.rot.y += dt * 20; break;
         case 'none': break;
       }
     }

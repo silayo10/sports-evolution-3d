@@ -24,11 +24,14 @@ import { MAX_TIER, TIER_XP, tierForXp, tierProgress, xpToNextTier } from '../sys
 import { bossCoins, obstacleCoins, runnerCollisionLoss, totalCoins } from '../systems/economy';
 import { bossDistance, heightAt, multiplierAt, rampEnd, RAMP_HEIGHT } from '../systems/ramp';
 import { UPGRADES, fireRateBonus, incomeMultiplier, startingSquad, upgradeCost, type UpgradeId } from '../meta/Upgrades';
-import { loadSave, tryBuy, writeSave, type SaveState } from '../meta/SaveData';
+import { loadSave, sportLevel, tryBuy, writeSave, type SaveState } from '../meta/SaveData';
+import { applySkin, buyOrEquip, equippedSkin, equippedTrail, isUnlocked, unlockedIds, type CosmeticKind } from '../meta/cosmetics';
+import { dailyFor, progressAfterRun, todayKey, type DailyChallenge } from '../meta/daily';
+import { BALL_SKINS, TRAIL_SKINS, type Unlock } from '../config/cosmetics';
 import { Particles } from '../fx/Particles';
 import { Trails } from '../fx/Trails';
 import { PopupText } from '../fx/PopupText';
-import { Hud } from '../ui/Hud';
+import { Hud, type CosmeticCard, type MenuTab } from '../ui/Hud';
 import { fmt } from '../ui/format';
 import { Loop } from './Loop';
 import { Time } from './Time';
@@ -42,6 +45,8 @@ const SPLIT_SPREAD = 1.6;
 const GOLD = '#ffd23f';
 /** Seconds the squad keeps firing at the ×10 band before the fight ends. */
 const LAST_STAND = 2;
+/** Slow demo fire on the menu so skins / trails can be previewed. */
+const MENU_FIRE_RATE = 2;
 
 /** Mutable state of the current run. */
 interface RunState {
@@ -62,12 +67,13 @@ export class Game {
   private readonly renderer: Renderer;
   private readonly cameraRig: CameraRig;
   private readonly input: DragInput;
-  private readonly track: Track;
-  private readonly arena: Arena;
-  private readonly player: Player;
+  private sport: SportConfig;
+  private track!: Track;
+  private arena!: Arena;
+  private player!: Player;
   private readonly squad: Squad;
-  private pool: ProjectilePool;
-  private readonly fire: FireSystem;
+  private pool!: ProjectilePool;
+  private fire!: FireSystem;
   private readonly gates: GateSystem;
   private readonly obstacles: ObstacleSystem;
   private readonly particles: Particles;
@@ -90,30 +96,25 @@ export class Game {
   private killMult = 1;
   private bossDmgAccum = 0;
   private bossPopupT = 0;
+  private runMaxTier = 0;
+  private menuTab: MenuTab = 'upgrades';
+  private daily: DailyChallenge;
   private readonly tmp = new THREE.Vector3();
 
-  constructor(canvas: HTMLCanvasElement, frame: HTMLElement, hudRoot: HTMLElement, private readonly sport: SportConfig) {
+  constructor(canvas: HTMLCanvasElement, frame: HTMLElement, hudRoot: HTMLElement, private readonly sports: SportConfig[]) {
     this.renderer = new Renderer(canvas, frame);
     this.cameraRig = new CameraRig(this.renderer.camera);
     this.input = new DragInput(frame, TRACK_HALF_WIDTH);
     this.hud = new Hud(hudRoot);
     this.input.onPress = () => this.onPress();
 
-    this.arena = new Arena(this.scene, sport.arena);
-    this.track = new Track(sport.arena);
-    this.scene.add(this.track.group);
-
-    this.player = new Player(sport.arena);
-    this.scene.add(this.player.root);
     this.squad = new Squad(this.scene);
-
     this.particles = new Particles(this.scene);
     this.trails = new Trails(this.scene);
     this.popups = new PopupText(this.hud.popupLayer);
-
-    const tier = sport.tiers[0];
-    this.pool = new ProjectilePool(this.scene, tier.projectile);
-    this.fire = new FireSystem(this.player, this.squad, this.pool, tier);
+    this.daily = this.refreshDaily();
+    this.sport = sports.find((s) => s.id === this.save.sport) ?? sports[0];
+    this.loadSport(this.sport);
     this.gates = new GateSystem(this.scene, {
       onPass: (g) => this.onGatePass(g),
       onShot: (g, p) => this.onGateShot(g, p),
@@ -135,6 +136,38 @@ export class Game {
     this.loop.start();
   }
 
+  /** (Re)build everything that depends on the sport's theme. */
+  private loadSport(sport: SportConfig): void {
+    this.sport = sport;
+    this.arena?.dispose(this.scene);
+    this.track?.dispose(this.scene);
+    if (this.player) this.scene.remove(this.player.root);
+    this.arena = new Arena(this.scene, sport.arena);
+    this.track = new Track(sport.arena);
+    this.scene.add(this.track.group);
+    this.player = new Player(sport.arena);
+    this.scene.add(this.player.root);
+    const tier = sport.tiers[0];
+    this.pool ??= new ProjectilePool(this.scene, tier.projectile);
+    this.fire = new FireSystem(this.player, this.squad, this.pool, tier);
+  }
+
+  private selectSport(id: string): void {
+    const next = this.sports.find((s) => s.id === id);
+    if (this.state !== 'menu' || !next || next === this.sport) return;
+    this.save.sport = id;
+    writeSave(this.save);
+    this.loadSport(next);
+    this.reset();
+  }
+
+  /** Today's challenge; resets saved progress when the date rolls over. */
+  private refreshDaily(): DailyChallenge {
+    const today = todayKey();
+    if (this.save.daily.date !== today) this.save.daily = { date: today, progress: 0, claimed: false };
+    return dailyFor(today, this.sports.map((s) => [s.id, s.name]));
+  }
+
   private get tierConfig(): TierConfig {
     return this.sport.tiers[this.run.tier];
   }
@@ -151,7 +184,8 @@ export class Game {
 
   /** Back to the menu with a fresh level built from the save. */
   private reset(): void {
-    this.level = levelFor(this.save.level);
+    this.daily = this.refreshDaily();
+    this.level = levelFor(sportLevel(this.save, this.sport.id));
     this.buildLevelWorld();
     this.player.reset();
     this.input.reset();
@@ -179,6 +213,7 @@ export class Game {
     const xp = TIER_XP[Math.min(MAX_TIER, u.startTier)];
     Object.assign(this.run, { count: startingSquad(u.squad), rateBonus: fireRateBonus(u.fireRate), xp, coins: 0 });
     this.setTier(tierForXp(xp), false);
+    this.runMaxTier = this.run.tier;
     this.syncSquad();
     const g = tierProgress(xp);
     this.hud.setGauge(g.tier, g.frac);
@@ -195,22 +230,71 @@ export class Game {
   }
 
   private showMenu(): void {
+    const save = this.save;
+    const cosmetic = (kind: CosmeticKind, id: string, name: string, unlock: Unlock, swatch: string): CosmeticCard => {
+      const equipped = save[kind].equipped === id;
+      const unlocked = isUnlocked(save, kind, id);
+      if (equipped) return { id, name, swatch, state: 'equipped' };
+      if (unlocked) return { id, name, swatch, state: 'owned' };
+      if (unlock.kind === 'coins') return { id, name, swatch, state: 'buy', cost: unlock.cost, affordable: save.coins >= unlock.cost };
+      return { id, name, swatch, state: 'locked', hint: unlock.kind === 'achievement' ? unlock.label : '' };
+    };
+    const ball = this.sport.tiers[0].projectile.parts[0].color;
     this.hud.showMenu(
       {
+        tab: this.menuTab,
         sportName: this.sport.name,
-        level: this.save.level,
-        coins: this.save.coins,
+        sportIcon: this.sport.icon,
+        world: this.sports.indexOf(this.sport) + 1,
+        level: sportLevel(save, this.sport.id),
+        coins: save.coins,
         upgrades: UPGRADES.map((u) => {
-          const level = this.save.upgrades[u.id];
+          const level = save.upgrades[u.id];
           const cost = upgradeCost(u.id, level);
-          return {
-            id: u.id, name: u.name, level, max: u.max, effect: u.effect(level),
-            cost, affordable: cost !== null && this.save.coins >= cost,
-          };
+          return { id: u.id, name: u.name, level, max: u.max, effect: u.effect(level), cost, affordable: cost !== null && save.coins >= cost };
         }),
+        sports: this.sports.map((s) => ({
+          id: s.id, name: s.name, icon: s.icon, level: sportLevel(save, s.id), selected: s === this.sport,
+        })),
+        skins: BALL_SKINS.map((k) => cosmetic('skins', k.id, k.name, k.unlock,
+          k.body ? `radial-gradient(circle at 35% 35%, #fff 0 8%, ${k.body} 30%)` : `radial-gradient(circle at 35% 35%, #fff 0 8%, ${ball} 30%)`)),
+        trails: TRAIL_SKINS.map((t) => cosmetic('trails', t.id, t.name, t.unlock,
+          t.colors ? `linear-gradient(135deg, ${t.colors.join(', ')})` : 'linear-gradient(135deg, #fff, #bff4ff, #ff8a1f)')),
+        daily: {
+          text: this.daily.text, progress: save.daily.progress, target: this.daily.target,
+          reward: this.daily.reward, claimed: save.daily.claimed,
+        },
       },
-      (id) => this.buy(id),
+      {
+        onBuy: (id) => this.buy(id),
+        onTab: (tab) => { this.menuTab = tab; this.showMenu(); },
+        onSport: (id) => this.selectSport(id),
+        onCosmetic: (kind, id) => this.equipCosmetic(kind, id),
+        onClaim: () => this.claimDaily(),
+      },
     );
+  }
+
+  private equipCosmetic(kind: CosmeticKind, id: string): void {
+    if (this.state !== 'menu' || !buyOrEquip(this.save, kind, id)) return;
+    writeSave(this.save);
+    this.setTier(this.run.tier, false);
+    const p = this.tmp.copy(this.player.position).setY(2.2);
+    this.particles.burst(p, GOLD, { count: 20, speed: 5, up: 3, size: 0.18 });
+    this.showMenu();
+  }
+
+  private claimDaily(): void {
+    const d = this.save.daily;
+    if (d.claimed || d.progress < this.daily.target) return;
+    d.claimed = true;
+    this.save.coins += this.daily.reward;
+    this.save.stats.dailiesDone++;
+    writeSave(this.save);
+    const p = this.tmp.copy(this.player.position).setY(2.4);
+    this.particles.burst(p, GOLD, { count: 40, speed: 8, up: 5, size: 0.24 });
+    this.hud.flash('tier');
+    this.showMenu();
   }
 
   private buy(id: UpgradeId): void {
@@ -226,6 +310,7 @@ export class Game {
   private onPress(): void {
     if (this.state === 'menu') {
       this.state = 'run';
+      this.pool.clear(); // drop menu preview shots
       this.hud.hideOverlay();
       this.hud.setCoins(0);
     } else if (this.state === 'results' && this.resultsT > 1) {
@@ -268,10 +353,41 @@ export class Game {
     const bc = bossCoins(this.level.bossCoins, mult, knockout, damageFrac);
     const income = incomeMultiplier(this.save.upgrades.income);
     const total = totalCoins(this.run.coins, bc, income);
-    const clearedLevel = this.save.level;
-    this.save.coins += total;
-    if (knockout) this.save.level++;
-    writeSave(this.save);
+    const save = this.save;
+    const clearedLevel = sportLevel(save, this.sport.id);
+    const before = [...unlockedIds(save, 'skins'), ...unlockedIds(save, 'trails')];
+    save.coins += total;
+    if (knockout) save.sports[this.sport.id] = { level: clearedLevel + 1 };
+    // lifetime stats (drive achievement unlocks)
+    const st = save.stats;
+    if (knockout) {
+      st.knockouts++;
+      if (mult >= 10) st.x10Knockouts++;
+      st.maxLevel = Math.max(st.maxLevel, clearedLevel + 1);
+      st.sportsWon = Object.values(save.sports).filter((p) => p.level > 0).length;
+    }
+    st.maxTier = Math.max(st.maxTier, this.runMaxTier + 1);
+    st.bestSquad = Math.max(st.bestSquad, this.run.count);
+    // daily challenge
+    this.daily = this.refreshDaily();
+    const prevDaily = save.daily.progress;
+    if (!save.daily.claimed) {
+      save.daily.progress = progressAfterRun(this.daily, prevDaily, {
+        sportId: this.sport.id, knockout, multiplier: mult, obstaclesShot: this.obstacles.destroyedCount,
+        maxTier: this.runMaxTier + 1, squad: this.run.count, coins: total,
+      });
+    }
+    const dailyDone = save.daily.progress >= this.daily.target;
+    const dailyLine = save.daily.claimed ? ''
+      : dailyDone ? 'DAILY CHALLENGE COMPLETE! Claim it on the menu'
+        : save.daily.progress > prevDaily ? `Daily: ${fmt(save.daily.progress)}/${fmt(this.daily.target)}` : '';
+    const names = new Map<string, string>([
+      ...BALL_SKINS.map((k): [string, string] => [k.id, `${k.name} ball skin`]),
+      ...TRAIL_SKINS.map((t): [string, string] => [t.id, `${t.name} trail`]),
+    ]);
+    const after = [...unlockedIds(save, 'skins'), ...unlockedIds(save, 'trails')];
+    const unlocks = after.filter((id) => !before.includes(id)).map((id) => names.get(id) ?? id);
+    writeSave(save);
     this.state = 'results';
     this.resultsT = 0;
     this.hud.hideBoss();
@@ -280,7 +396,7 @@ export class Game {
       knockout, multiplier: mult, damagePct: Math.floor(damageFrac * 100),
       obstacleCoins: this.run.coins, obstaclesDestroyed: this.obstacles.destroyedCount,
       obstaclesTotal: this.obstacles.total, bossCoins: bc, income, total,
-      count: this.run.count, tier: this.run.tier, level: clearedLevel,
+      count: this.run.count, tier: this.run.tier, level: clearedLevel, daily: dailyLine, unlocks,
     });
   }
 
@@ -292,10 +408,12 @@ export class Game {
     const tier = this.tierConfig;
     this.player.setTier(tier, animate);
     this.pool.dispose();
-    this.pool = new ProjectilePool(this.scene, tier.projectile);
+    this.pool = new ProjectilePool(this.scene, applySkin(tier.projectile, equippedSkin(this.save)));
     this.fire.setTier(tier, this.pool);
     this.squad.setTier(this.sport.arena, tier, this.player.muzzleLocal(this.tmp));
-    this.trails.setStyle(tier.trail, tier.trailColor);
+    const trail = equippedTrail(this.save);
+    if (trail?.colors) this.trails.setRamp(trail.colors, trail.width ?? 0.3);
+    else this.trails.setStyle(tier.trail, tier.trailColor);
     this.hud.setTier(this.run.tier, tier, this.fireRate);
   }
 
@@ -321,6 +439,7 @@ export class Game {
 
   private tierUp(index: number): void {
     this.setTier(index, true);
+    this.runMaxTier = Math.max(this.runMaxTier, index);
     const p = this.tmp.copy(this.player.position).setY(this.player.position.y + 1.3);
     this.particles.burst(p, GOLD, { count: 40, speed: 11, ring: true, up: 1, size: 0.25, gravity: 4 });
     this.particles.burst(p, '#ffffff', { count: 30, speed: 7, up: 4, size: 0.2 });
@@ -523,6 +642,8 @@ export class Game {
       case 'menu':
         this.player.update(dt, this.input.target, 0);
         this.squad.update(dt, this.player.position, false);
+        this.fire.update(dt, 0, MENU_FIRE_RATE, 1);
+        this.pool.update(dt);
         break;
       case 'run': {
         this.player.update(dt, this.input.target, RUN_SPEED * stumbleK);

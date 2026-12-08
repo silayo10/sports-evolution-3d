@@ -18,7 +18,7 @@ function checkModel(spec: ModelSpec, where: string, errors: string[]): void {
 /** Returns a list of problems; empty list = valid. Used by tests for every sport. */
 export function validateSport(s: SportConfig): string[] {
   const errors: string[] = [];
-  if (!s.id || !s.name) errors.push('missing id/name');
+  if (!s.id || !s.name || !s.icon) errors.push('missing id/name/icon');
   for (const [k, v] of Object.entries(s.arena)) {
     if (!HEX.test(v)) errors.push(`arena.${k}: bad color ${v}`);
   }
@@ -35,7 +35,7 @@ export function validateSport(s: SportConfig): string[] {
     checkModel(t.projectile, `${w}.projectile`, errors);
     checkModel(t.equipment, `${w}.equipment`, errors);
   });
-  if (!s.obstacles.length) errors.push('needs at least one obstacle');
+  if (s.obstacles.length !== 3) errors.push('needs exactly 3 obstacles (light, small, heavy)');
   s.obstacles.forEach((o) => {
     if (!(o.hp > 0)) errors.push(`obstacle ${o.id}: hp must be > 0`);
     checkModel(o.model, `obstacle ${o.id}`, errors);

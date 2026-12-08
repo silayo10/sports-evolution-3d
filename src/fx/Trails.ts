@@ -51,13 +51,23 @@ export class Trails {
   }
 
   setStyle(style: TrailStyle, tint?: string): void {
-    this.style = style;
-    this.ramp.length = 0;
-    if (style === 'none') return;
+    if (style === 'none') {
+      this.style = 'none';
+      this.ramp.length = 0;
+      return;
+    }
     const s = STYLE[style];
-    this.width = s.width;
     const colors = tint && style !== 'fire' ? [s.colors[0], tint, ...s.colors.slice(2)] : s.colors;
+    this.setRamp(colors, s.width, style === 'fire');
+  }
+
+  /** Custom head→tail color ramp (cosmetic trails). `flicker` jitters the width like flames. */
+  setRamp(colors: string[], width: number, flicker = false): void {
+    this.style = flicker ? 'fire' : 'plasma';
+    this.width = width;
+    this.ramp.length = 0;
     for (const c of colors) this.ramp.push(new THREE.Color(c));
+    if (this.ramp.length === 1) this.ramp.push(this.ramp[0].clone());
   }
 
   private rampAt(t: number, out: THREE.Color): THREE.Color {

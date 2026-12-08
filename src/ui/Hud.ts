@@ -12,11 +12,56 @@ export interface UpgradeCard {
   affordable: boolean;
 }
 
+export type MenuTab = 'upgrades' | 'sports' | 'skins';
+
+export interface SportCard {
+  id: string;
+  name: string;
+  icon: string;
+  level: number;
+  selected: boolean;
+}
+
+export interface CosmeticCard {
+  id: string;
+  name: string;
+  /** CSS background for the preview swatch. */
+  swatch: string;
+  state: 'equipped' | 'owned' | 'buy' | 'locked';
+  cost?: number;
+  affordable?: boolean;
+  /** Achievement requirement text for locked items. */
+  hint?: string;
+}
+
+export interface DailyCard {
+  text: string;
+  progress: number;
+  target: number;
+  reward: number;
+  claimed: boolean;
+}
+
 export interface MenuView {
+  tab: MenuTab;
   sportName: string;
+  sportIcon: string;
+  world: number;
   level: number;
   coins: number;
   upgrades: UpgradeCard[];
+  sports: SportCard[];
+  skins: CosmeticCard[];
+  trails: CosmeticCard[];
+  daily: DailyCard;
+}
+
+export interface MenuHandlers {
+  onBuy(id: UpgradeId): void;
+  onTab(tab: MenuTab): void;
+  onSport(id: string): void;
+  onCosmetic(kind: 'skins' | 'trails', id: string): void;
+  onClaim(): void;
 }
 
 export interface ResultsView {
@@ -32,6 +77,8 @@ export interface ResultsView {
   count: number;
   tier: number;
   level: number;
+  daily: string;
+  unlocks: string[];
 }
 
 const COIN = '<i class="coin"></i>';
@@ -221,38 +268,75 @@ export class Hud {
     }
   }
 
-  /** Title + upgrade shop. `onBuy` fires when a card's buy button is tapped. */
-  showMenu(v: MenuView, onBuy: (id: UpgradeId) => void): void {
-    const cards = v.upgrades.map((u) => {
-      const pips = `<div class="pips">${'<i></i>'.repeat(Math.min(u.max, 12))}</div>`;
-      const btn = u.cost === null
-        ? '<button class="buy" disabled>MAX</button>'
-        : `<button class="buy" data-id="${u.id}" ${u.affordable ? '' : 'disabled'}>${COIN}${fmt(u.cost)}</button>`;
-      return `<div class="card" style="--lvl:${u.level / u.max}">
-        <div class="card-name">${u.name}</div>
-        <div class="card-effect">${u.effect}</div>
-        <div class="card-level">LV ${u.level}/${u.max}</div>${pips}${btn}</div>`;
-    }).join('');
+  /** Title, daily challenge, and the tabbed shop (upgrades / sports / skins). */
+  showMenu(v: MenuView, h: MenuHandlers): void {
+    const d = v.daily;
+    const done = d.progress >= d.target;
+    const dailyBtn = d.claimed
+      ? '<span class="daily-done">CLAIMED ✓</span>'
+      : done
+        ? `<button class="claim">CLAIM ${COIN}${fmt(d.reward)}</button>`
+        : `<span class="daily-reward">${COIN}${fmt(d.reward)}</span>`;
+    const tabs = (['upgrades', 'sports', 'skins'] as MenuTab[])
+      .map((t) => `<button class="tab ${t === v.tab ? 'on' : ''}" data-tab="${t}">${t.toUpperCase()}</button>`).join('');
     this.overlay.innerHTML = `
-      <div class="title">SPORTS<br/>EVOLUTION</div>
-      <div class="world">WORLD 1 · ${v.sportName.toUpperCase()} · LEVEL ${v.level + 1}</div>
+      <div class="title small">SPORTS<br/>EVOLUTION</div>
+      <div class="world">${v.sportIcon} WORLD ${v.world} · ${v.sportName.toUpperCase()} · LEVEL ${v.level + 1}</div>
+      <div class="daily panel-ui">
+        <div class="daily-head">DAILY CHALLENGE</div>
+        <div class="daily-text">${d.text}</div>
+        <div class="daily-row"><div class="daily-bar"><div style="width:${Math.min(100, (d.progress / d.target) * 100)}%"></div></div>
+          <span class="daily-count">${fmt(Math.min(d.progress, d.target))}/${fmt(d.target)}</span>${dailyBtn}</div>
+      </div>
       <div class="cta">DRAG TO RUN</div>
-      <div class="shop">${cards}</div>`;
+      <div class="panel panel-ui">
+        <div class="tabs">${tabs}</div>
+        <div class="tab-body">${this.tabBody(v)}</div>
+      </div>`;
     this.overlay.className = 'overlay visible menu';
     this.root.classList.add('in-menu');
     this.setCoins(v.coins);
     this.setLevel(v.level);
-    this.overlay.querySelectorAll<HTMLButtonElement>('button.buy[data-id]').forEach((b) => {
-      // stop the press reaching DragInput (which would start the run)
-      b.addEventListener('pointerdown', (e) => e.stopPropagation());
-      b.addEventListener('click', () => onBuy(b.dataset.id as UpgradeId));
-    });
-    this.overlay.querySelectorAll<HTMLElement>('.card').forEach((c, i) => {
-      c.querySelectorAll('.pips i').forEach((p, k) => {
-        const u = v.upgrades[i];
-        p.classList.toggle('on', k < Math.round((u.level / u.max) * Math.min(u.max, 12)));
-      });
-    });
+    const on = (sel: string, fn: (el: HTMLElement) => void) =>
+      this.overlay.querySelectorAll<HTMLElement>(sel).forEach((el) => el.addEventListener('click', () => fn(el)));
+    // UI presses must not reach DragInput (which would start the run)
+    this.overlay.querySelectorAll('.panel-ui').forEach((el) => el.addEventListener('pointerdown', (e) => e.stopPropagation()));
+    on('[data-tab]', (el) => h.onTab(el.dataset.tab as MenuTab));
+    on('button.buy[data-id]', (el) => h.onBuy(el.dataset.id as UpgradeId));
+    on('[data-sport]', (el) => h.onSport(el.dataset.sport!));
+    on('[data-cosmetic]', (el) => h.onCosmetic(el.dataset.kind as 'skins' | 'trails', el.dataset.cosmetic!));
+    on('button.claim', () => h.onClaim());
+  }
+
+  private tabBody(v: MenuView): string {
+    if (v.tab === 'sports') {
+      return `<div class="sport-grid">${v.sports.map((s) => `
+        <button class="sport-card ${s.selected ? 'on' : ''}" data-sport="${s.id}">
+          <span class="sport-icon">${s.icon}</span><span class="sport-name">${s.name}</span>
+          <span class="sport-lv">LV ${s.level + 1}</span></button>`).join('')}</div>`;
+    }
+    if (v.tab === 'skins') {
+      const grid = (kind: 'skins' | 'trails', items: CosmeticCard[]) => `<div class="cos-grid">${items.map((c) => {
+        const label = c.state === 'equipped' ? 'EQUIPPED'
+          : c.state === 'owned' ? 'EQUIP'
+            : c.state === 'buy' ? `${COIN}${fmt(c.cost ?? 0)}` : '🔒';
+        const disabled = c.state === 'equipped' || c.state === 'locked' || (c.state === 'buy' && !c.affordable);
+        return `<div class="cos-card ${c.state}">
+          <i class="swatch" style="background:${c.swatch}"></i><span class="cos-name">${c.name}</span>
+          ${c.hint ? `<span class="cos-hint">${c.hint}</span>` : ''}
+          <button class="cos-btn" data-kind="${kind}" data-cosmetic="${c.id}" ${disabled ? 'disabled' : ''}>${label}</button></div>`;
+      }).join('')}</div>`;
+      return `<div class="cos-head">BALL SKINS</div>${grid('skins', v.skins)}<div class="cos-head">TRAILS</div>${grid('trails', v.trails)}`;
+    }
+    return `<div class="shop">${v.upgrades.map((u) => {
+      const filled = Math.round((u.level / u.max) * Math.min(u.max, 12));
+      const pips = `<div class="pips">${Array.from({ length: Math.min(u.max, 12) }, (_, k) => `<i class="${k < filled ? 'on' : ''}"></i>`).join('')}</div>`;
+      const btn = u.cost === null
+        ? '<button class="buy" disabled>MAX</button>'
+        : `<button class="buy" data-id="${u.id}" ${u.affordable ? '' : 'disabled'}>${COIN}${fmt(u.cost)}</button>`;
+      return `<div class="card"><div class="card-name">${u.name}</div><div class="card-effect">${u.effect}</div>
+        <div class="card-level">LV ${u.level}/${u.max}</div>${pips}${btn}</div>`;
+    }).join('')}</div>`;
   }
 
   showResults(r: ResultsView): void {
@@ -272,6 +356,8 @@ export class Hud {
         <div><span>Income bonus</span><b>×${r.income.toFixed(2)}</b></div>
         <div class="total"><span>TOTAL</span><b>${COIN}${fmt(r.total)}</b></div>
       </div>
+      <div class="result-extra">${r.daily ? `<div class="r-daily">${r.daily}</div>` : ''}
+        ${r.unlocks.map((u) => `<div class="r-unlock">NEW! ${u}</div>`).join('')}</div>
       <div class="cta">TAP TO CONTINUE</div>`;
     this.overlay.className = `overlay visible results ${r.knockout ? 'win' : 'lose'}`;
     this.root.classList.add('in-menu');

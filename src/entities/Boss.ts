@@ -3,6 +3,7 @@ import type { BossConfig } from '../config/types';
 import { buildModel } from '../render/ModelBuilder';
 
 const TARGET_WIDTH = 9; // wider than the track: it should feel giant
+const MAX_HEIGHT = 4.6; // but tall single-character bosses must stay in frame
 const GRAVITY = 18;
 
 interface Debris {
@@ -34,11 +35,13 @@ export class Boss {
     this.baseY = baseY;
     this.colors = [...new Set(cfg.model.parts.map((p) => p.color))];
     this.model = buildModel(cfg.model);
+    // Boss specs are authored like everything else (front = -Z); the boss faces the runner (+Z).
+    this.model.rotation.y = Math.PI;
     this.model.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(this.model);
-    const scale = TARGET_WIDTH / (box.max.x - box.min.x);
+    const scale = Math.min(TARGET_WIDTH / (box.max.x - box.min.x), MAX_HEIGHT / box.max.y);
     this.model.scale.setScalar(scale);
-    this.halfWidth = TARGET_WIDTH / 2;
+    this.halfWidth = ((box.max.x - box.min.x) * scale) / 2;
     this.halfDepth = ((box.max.z - box.min.z) * scale) / 2;
     this.height = box.max.y * scale;
     this.root.add(this.model);

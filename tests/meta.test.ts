@@ -82,7 +82,7 @@ describe('upgrades + save', () => {
     store.setItem(SAVE_KEY, JSON.stringify({ coins: -5, level: 'x', upgrades: { startTier: 99 } }));
     const bad = loadSave(store);
     expect(bad.coins).toBe(0);
-    expect(bad.level).toBe(0);
+    expect(bad.sports.football.level).toBe(0);
     expect(bad.upgrades.startTier).toBe(4);
     store.setItem(SAVE_KEY, '{not json');
     expect(loadSave(store)).toEqual(freshSave());

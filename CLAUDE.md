@@ -40,7 +40,7 @@ for iOS, Android Studio for Android). On such a machine: `npm run build:native`,
 ## Folder structure
 ```
 src/
-  main.ts            boot: creates Game for the default sport, exposes window.__game
+  main.ts            boot: creates Game with all SPORTS (selected sport comes from the save), exposes window.__game
   style.css          9:16 frame, HUD, popups, overlays
   core/              Game.ts (scene owner, state machine menu→run→boss→results, gate/obstacle/boss reactions, juice),
                      Loop.ts (fixed 60 Hz step), Time.ts (time scale + hit-stop)
@@ -57,15 +57,18 @@ src/
                      ObstacleSystem.ts (projectile hits + AoE splash, runner collisions),
                      gateMath.ts (pure gate rules), evolution.ts (pure XP → tier), economy.ts (pure coin rules),
                      ramp.ts (pure ramp geometry + multipliers)
-  meta/              Upgrades.ts (pure costs/effects), SaveData.ts (localStorage load/sanitize/save, tryBuy)
+  meta/              Upgrades.ts (pure costs/effects), SaveData.ts (v2 save: per-sport levels, cosmetics, stats, daily;
+                     migrates v1), cosmetics.ts (unlock/buy/equip, applySkin), daily.ts (seeded daily challenge)
   fx/                Particles.ts (one instanced burst mesh), Trails.ts (additive ribbon streaks), PopupText.ts (DOM floating text)
-  config/            types.ts (schema), sportsConfig.ts (registry), validate.ts, sports/<id>.ts,
+  config/            types.ts (schema), sportsConfig.ts (registry of 11), validate.ts, sports/<id>.ts (one per sport),
+                     sports/parts.ts (model builders + makeTiers stat curve), cosmetics.ts (ball skins + trail data),
                      levels.ts (LEVEL_1 hand-made + levelFor(n) seeded generator)
   ui/                Hud.ts (coins, level, gauge, tier card, squad badge, boss bar, multiplier, banner, flash,
-                     menu + upgrade shop, results breakdown), format.ts (12.3K style numbers)
-tests/               Vitest: config schema, gate math, evolution, levels, economy, ramp, upgrades, save, input, viewport
+                     tabbed menu: Upgrades / Sports / Skins + daily card, results breakdown), format.ts
+tests/               Vitest: config schema (all sports), DPS balance, gate math, evolution, levels, economy, ramp,
+                     upgrades, save v1→v2 migration, cosmetics, daily challenge, input, viewport
 ```
-Planned later: `services/{AudioService,HapticsService,AdService}.ts`, `ui/SportSelector.ts`.
+Planned later: `services/{AudioService,HapticsService,AdService}.ts`.
 
 ## Architecture rules
 - **World axes:** player runs toward **-Z**; +X is right; Y is up. Models face -Z. Track half-width = `TRACK_HALF_WIDTH` (4).
@@ -121,14 +124,28 @@ Planned later: `services/{AudioService,HapticsService,AdService}.ts`, `ui/SportS
 - **Balance reference (bot that picks the best gate each row):** L1 fresh → knockout at ×10, ~480 coins.
   L2 with no upgrades → "SO CLOSE" ~15%. L2 after ~660 coins of upgrades → knockout at ×5. Keep that shape when tuning.
 
+## Gameplay rules (Phase 4)
+- **Sports:** all 11 are open from the start (world number = index in `SPORTS`). Switching sport in the menu calls
+  `Game.selectSport()` → `loadSport()` rebuilds Arena, Track, Player and FireSystem, then `reset()` builds that sport's level.
+- **Progress:** levels are per sport (`save.sports[id].level`), upgrades + coins + cosmetics are shared.
+- **Balance across sports:** `makeTiers()` derives damage from `TIER_DPS = [3, 8, 20, 42, 96]` and each sport's fire rates,
+  so every sport has the same DPS curve (a test enforces ±50%) and the shared level HP tuning holds. Sports differ in feel
+  (fire rate, projectile speed, model), not power.
+- **Cosmetics** (`config/cosmetics.ts`): ball skins recolor projectile **part 0** (body) and outline-less, non-glowing decals;
+  trail skins replace the tier trail with their own color ramp. Unlock = free | coins | achievement (lifetime `save.stats`).
+  Achievement items are never sold. The menu fires slow demo shots so equipped skins/trails are previewed.
+- **Daily challenge** (`meta/daily.ts`): one challenge per local date, seeded from the date (same for everyone). Single-run
+  kinds keep the best value; `knockouts` accumulates. Reward is claimed manually from the menu card.
+- **Bosses face the runner:** boss specs are authored front = −Z like everything else; `Boss` rotates them 180°.
+
 ## How to add a new sport
-1. Create `src/config/sports/<id>.ts` exporting a `SportConfig` (copy `football.ts` as a template).
-2. Fill `arena` colors, **exactly 5 tiers** (each: `equipmentName`, `projectileName`, `equipment` + `projectile`
-   `ModelSpec`, `fireRate`, `damage`, `projectileSpeed`, `trail`, optional `trailColor`/`aoeRadius`),
-   at least one obstacle, and a boss. Damage and fire rate must not drop between tiers.
+1. Create `src/config/sports/<id>.ts` exporting a `SportConfig` (copy one like `soccer.ts`; use `parts.ts` builders).
+2. Fill `icon` (emoji), `arena` colors, 5 tier drafts via `makeTiers(drafts, fireRates, speeds)`, **exactly 3 obstacles**
+   (0 light, 1 small, 2 heavy/wide), and a boss (front = −Z; it gets scaled to ~9 wide / ≤ 4.6 tall).
+   Projectile part 0 must be the ball body (skins recolor it). Tier 5 automatically gets AoE.
 3. Append it to `SPORTS` in `src/config/sportsConfig.ts`.
-4. `npm test` — the schema test validates every registered sport automatically.
-5. Preview: temporarily change `DEFAULT_SPORT_ID`, or use the Sport Selector once Phase 4 lands.
+4. `npm test` — schema + DPS balance tests cover every registered sport automatically.
+5. Preview: pick it in the menu's SPORTS tab.
 
 ModelSpec size meanings: sphere `[r]` · capsule `[r, len]` · cone `[r, h]` · box `[w, h, d]` ·
 cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by default: rotate `[±PI/2,0,0]` to point along Z.
@@ -175,23 +192,26 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [x] localStorage save (sanitized) + upgrade shop: Starting Tier, Fire Rate, Starting Squad, Income
 - [x] Level progression with seeded generated levels after Level 1
 
-### Phase 4 — All 11 Sports & Unlockables
-- [ ] Config for Baseball, Basketball, Golf, Soccer, Tennis, Ice Hockey, Lacrosse, Rugby, Field Hockey, Volleyball
-- [ ] Sport Selector UI
-- [ ] Unlockable ball skins / trails
-- [ ] Daily Challenge tracker
+### Phase 4 — All 11 Sports & Unlockables ✅
+- [x] Configs for Baseball, Basketball, Golf, Soccer, Tennis, Ice Hockey, Lacrosse, Rugby, Field Hockey, Volleyball:
+      themed arenas, 5 tiers of equipment + projectiles each, 3 obstacles, sport boss
+- [x] Sport Selector (SPORTS tab), per-sport levels, save v2 with v1 migration
+- [x] 7 ball skins + 6 trails (coins or achievements), menu preview fire
+- [x] Daily Challenge card (7 seeded challenge types, claimable reward), progress line + NEW! unlocks on results
 
 ### Phase 5 — Mobile Polish & Monetization Hooks
 - [ ] Web Audio synthesized SFX
 - [ ] HapticsService (@capacitor/haptics, web no-op)
 - [ ] AdService interface + mock (2x coins, free mid-run tier upgrade)
 
-**Next up:** Phase 4 — fill `src/config/sports/` for the other 10 sports (each needs 3 obstacles + boss so obstacle kinds
-0/1/2 map sensibly), add `ui/SportSelector.ts` in the menu, decide per-sport vs global progress (save currently global:
-add `save.sports[id].level` with a v2 migration), unlockable skins/trails, Daily Challenge.
+**Next up:** Phase 5 — `services/AudioService.ts` (Web Audio synth: per-sport hit sounds could key off `SportConfig`),
+`services/HapticsService.ts` (@capacitor/haptics, web no-op; unlock audio on the first `DragInput.onPress`),
+`services/AdService.ts` interface + mock: 2× coins button on results, free mid-run tier upgrade (`Game.setTier`).
 
 ### Known notes
 - `npm audit` flags `tar` via `@capacitor/cli` (dev-only tooling, not shipped in the game bundle).
-- Bundle is ~585 KB (148 KB gzip), mostly Three.js; fine for now, code-split later if needed.
+- Bundle is ~640 KB (~160 KB gzip), mostly Three.js; fine for now, code-split later if needed.
+- Automated playtests: the start tap must land on open track (≈ y 390 of an 844-tall viewport), not the daily card or
+  panel, which deliberately swallow presses.
 - Tier-up disposes the old projectile pool, so in-flight shots vanish under the flash (intentional for now).
 - Obstacles use per-instance meshes (≈ 31 per level, fine). If levels get much denser, instance them like projectiles.

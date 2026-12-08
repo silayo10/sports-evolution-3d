@@ -27,6 +27,14 @@ export class Track {
     this.frontZ = -(CHUNK_COUNT - 1) * CHUNK_LEN;
   }
 
+  /** Free GPU buffers (materials are shared via ToonMaterials and stay cached). */
+  dispose(scene: THREE.Scene): void {
+    scene.remove(this.group);
+    this.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.geometry.dispose();
+    });
+  }
+
   /** Put chunks back at the start line (new run). */
   reset(): void {
     this.chunks.forEach((c, i) => (c.position.z = -i * CHUNK_LEN));

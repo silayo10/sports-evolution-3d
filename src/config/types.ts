@@ -24,7 +24,8 @@ export interface ModelPart {
   noOutline?: boolean;
 }
 
-export type SpinStyle = 'none' | 'spiral' | 'tumble' | 'wobble';
+/** spiral = roll around Z (footballs), tumble = backspin, wobble = floaty, flat = spin around Y (pucks). */
+export type SpinStyle = 'none' | 'spiral' | 'tumble' | 'wobble' | 'flat';
 
 export interface ModelSpec {
   parts: ModelPart[];
@@ -83,11 +84,17 @@ export interface BossConfig {
 export interface SportConfig {
   id: string;
   name: string;
+  /** Emoji shown in the Sport Selector. */
+  icon: string;
   /** Surface kind label for the selector UI. */
   surface: 'turf' | 'court' | 'ice' | 'clay' | 'pitch' | 'sand' | 'grass';
   arena: ArenaTheme;
-  /** Exactly 5 tiers, index 0 = Tier 1. */
+  /**
+   * Exactly 5 tiers, index 0 = Tier 1.
+   * Convention: projectile part 0 is the ball's main body (ball skins recolor it).
+   */
   tiers: [TierConfig, TierConfig, TierConfig, TierConfig, TierConfig];
+  /** Three obstacles: index 0 light, 1 small, 2 heavy/wide (level layouts reference these kinds). */
   obstacles: ObstacleConfig[];
   boss: BossConfig;
 }
