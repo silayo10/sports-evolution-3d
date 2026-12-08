@@ -14,6 +14,8 @@ export class FireSystem {
   private cooldown = 0;
   private cursor = 0;
   shotsFired = 0;
+  /** When set (boss fight), shots arc toward this point instead of flying flat. */
+  aim: THREE.Vector3 | null = null;
 
   constructor(
     private readonly player: Player,
@@ -57,8 +59,16 @@ export class FireSystem {
     if (!p) return;
     p.pos.copy(at);
     p.prevZ = at.z;
-    p.vel.set((Math.random() - 0.5) * 0.6, 0, -(forwardSpeed + this.tier.projectileSpeed));
+    const vz = forwardSpeed + this.tier.projectileSpeed;
+    p.vel.set((Math.random() - 0.5) * 0.6, 0, -vz);
     p.life = RANGE / this.tier.projectileSpeed;
+    if (this.aim) {
+      const dist = Math.max(1, at.z - this.aim.z);
+      const t = dist / vz;
+      p.vel.y = (this.aim.y + (Math.random() - 0.5) * 1.5 - at.y) / t;
+      p.vel.x = (this.aim.x + (Math.random() - 0.5) * 6 - at.x) / t;
+      p.life = t + 0.5;
+    }
     p.damage = damage;
     p.resetTrail();
     this.shotsFired++;

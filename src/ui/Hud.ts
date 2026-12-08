@@ -1,11 +1,41 @@
 import type { TierConfig } from '../config/types';
+import type { UpgradeId } from '../meta/Upgrades';
+import { fmt } from './format';
 
-export interface RunSummary {
-  distance: number;
+export interface UpgradeCard {
+  id: UpgradeId;
+  name: string;
+  level: number;
+  max: number;
+  effect: string;
+  cost: number | null;
+  affordable: boolean;
+}
+
+export interface MenuView {
+  sportName: string;
+  level: number;
+  coins: number;
+  upgrades: UpgradeCard[];
+}
+
+export interface ResultsView {
+  knockout: boolean;
+  multiplier: number;
+  damagePct: number;
+  obstacleCoins: number;
+  obstaclesDestroyed: number;
+  obstaclesTotal: number;
+  bossCoins: number;
+  income: number;
+  total: number;
   count: number;
   tier: number;
-  tierName: string;
+  level: number;
 }
+
+const COIN = '<i class="coin"></i>';
+const FLY_POOL = 16;
 
 /** DOM overlay for run stats. Kept DOM-based so text stays crisp at any DPR. */
 export class Hud {
@@ -23,11 +53,27 @@ export class Hud {
   private readonly banner: HTMLElement;
   private readonly flashEl: HTMLElement;
   private bannerTimer = 0;
+  private readonly coins: HTMLElement;
+  private readonly coinPill: HTMLElement;
+  private readonly levelEl: HTMLElement;
+  private readonly bossBar: HTMLElement;
+  private readonly bossFill: HTMLElement;
+  private readonly bossName: HTMLElement;
+  private readonly mult: HTMLElement;
+  private readonly flyers: HTMLElement[] = [];
+  private flyCursor = 0;
 
   constructor(root: HTMLElement) {
     this.root = root;
     root.innerHTML = `
       <div class="hud-flash" id="hud-flash"></div>
+      <div class="hud-corner">
+        <div class="coin-pill" id="coin-pill">${COIN}<span id="coins">0</span></div>
+        <div class="level-pill" id="level-pill">LEVEL 1</div>
+      </div>
+      <div class="boss-bar" id="boss-bar"><div class="boss-name" id="boss-name"></div>
+        <div class="boss-track"><div class="boss-fill" id="boss-fill"></div></div></div>
+      <div class="mult-badge" id="mult-badge"></div>
       <div class="hud-top">
         <div class="hud-pill" id="hud-distance">0 m</div>
         <div class="hud-progress"><div id="hud-progress"></div></div>
@@ -55,6 +101,72 @@ export class Hud {
     this.banner = q('hud-banner');
     this.flashEl = q('hud-flash');
     this.popupLayer = q('popups');
+    this.coins = q('coins');
+    this.coinPill = q('coin-pill');
+    this.levelEl = q('level-pill');
+    this.bossBar = q('boss-bar');
+    this.bossFill = q('boss-fill');
+    this.bossName = q('boss-name');
+    this.mult = q('mult-badge');
+    for (let i = 0; i < FLY_POOL; i++) {
+      const el = document.createElement('i');
+      el.className = 'coin coin-fly';
+      root.appendChild(el);
+      this.flyers.push(el);
+    }
+  }
+
+  setCoins(n: number): void {
+    const text = fmt(n);
+    if (this.coins.textContent === text) return;
+    this.coins.textContent = text;
+    this.restartAnim(this.coinPill, 'bump');
+  }
+
+  setLevel(level: number): void {
+    this.levelEl.textContent = `LEVEL ${level + 1}`;
+  }
+
+  /** Little coins that fly from a screen point into the coin counter. */
+  flyCoins(x: number, y: number, n: number): void {
+    const target = this.coinPill.getBoundingClientRect();
+    const origin = this.root.getBoundingClientRect();
+    const tx = target.left - origin.left + 14;
+    const ty = target.top - origin.top + 14;
+    for (let k = 0; k < Math.min(n, 6); k++) {
+      const el = this.flyers[this.flyCursor++ % FLY_POOL];
+      const jx = x + (Math.random() - 0.5) * 50;
+      const jy = y + (Math.random() - 0.5) * 30;
+      el.style.transition = 'none';
+      el.style.opacity = '1';
+      el.style.transform = `translate(${jx}px, ${jy}px) scale(1.2)`;
+      void el.offsetWidth;
+      el.style.transition = `transform ${0.45 + k * 0.06}s cubic-bezier(.5,-0.4,.7,1), opacity 0.2s ${0.4 + k * 0.06}s`;
+      el.style.transform = `translate(${tx}px, ${ty}px) scale(0.7)`;
+      el.style.opacity = '0';
+    }
+  }
+
+  showBoss(name: string): void {
+    this.bossName.textContent = name.toUpperCase();
+    this.bossFill.style.width = '100%';
+    this.bossBar.classList.add('visible');
+  }
+
+  setBossHp(frac: number): void {
+    this.bossFill.style.width = `${Math.max(0, frac) * 100}%`;
+  }
+
+  hideBoss(): void {
+    this.bossBar.classList.remove('visible');
+    this.mult.classList.remove('visible');
+  }
+
+  setMultiplier(m: number, color: string): void {
+    this.mult.textContent = `×${m}`;
+    this.mult.style.background = color;
+    this.mult.classList.add('visible');
+    this.restartAnim(this.mult, 'bump');
   }
 
   setDistance(m: number, frac: number): void {
@@ -109,26 +221,59 @@ export class Hud {
     }
   }
 
-  showMenu(sportName: string): void {
+  /** Title + upgrade shop. `onBuy` fires when a card's buy button is tapped. */
+  showMenu(v: MenuView, onBuy: (id: UpgradeId) => void): void {
+    const cards = v.upgrades.map((u) => {
+      const pips = `<div class="pips">${'<i></i>'.repeat(Math.min(u.max, 12))}</div>`;
+      const btn = u.cost === null
+        ? '<button class="buy" disabled>MAX</button>'
+        : `<button class="buy" data-id="${u.id}" ${u.affordable ? '' : 'disabled'}>${COIN}${fmt(u.cost)}</button>`;
+      return `<div class="card" style="--lvl:${u.level / u.max}">
+        <div class="card-name">${u.name}</div>
+        <div class="card-effect">${u.effect}</div>
+        <div class="card-level">LV ${u.level}/${u.max}</div>${pips}${btn}</div>`;
+    }).join('');
     this.overlay.innerHTML = `
       <div class="title">SPORTS<br/>EVOLUTION</div>
-      <div class="world">WORLD 1 · ${sportName.toUpperCase()}</div>
-      <div class="cta">DRAG TO RUN</div>`;
-    this.overlay.className = 'overlay visible';
+      <div class="world">WORLD 1 · ${v.sportName.toUpperCase()} · LEVEL ${v.level + 1}</div>
+      <div class="cta">DRAG TO RUN</div>
+      <div class="shop">${cards}</div>`;
+    this.overlay.className = 'overlay visible menu';
     this.root.classList.add('in-menu');
+    this.setCoins(v.coins);
+    this.setLevel(v.level);
+    this.overlay.querySelectorAll<HTMLButtonElement>('button.buy[data-id]').forEach((b) => {
+      // stop the press reaching DragInput (which would start the run)
+      b.addEventListener('pointerdown', (e) => e.stopPropagation());
+      b.addEventListener('click', () => onBuy(b.dataset.id as UpgradeId));
+    });
+    this.overlay.querySelectorAll<HTMLElement>('.card').forEach((c, i) => {
+      c.querySelectorAll('.pips i').forEach((p, k) => {
+        const u = v.upgrades[i];
+        p.classList.toggle('on', k < Math.round((u.level / u.max) * Math.min(u.max, 12)));
+      });
+    });
   }
 
-  showResults(r: RunSummary): void {
+  showResults(r: ResultsView): void {
+    const bossLine = r.knockout
+      ? `<div><span>Boss knockout ×${r.multiplier}</span><b>${COIN}${fmt(r.bossCoins)}</b></div>`
+      : `<div><span>Boss damage ${r.damagePct}%</span><b>${COIN}${fmt(r.bossCoins)}</b></div>`;
     this.overlay.innerHTML = `
-      <div class="title">FINISH!</div>
+      <div class="title">${r.knockout ? 'KNOCKOUT!' : 'SO CLOSE!'}</div>
+      <div class="world">LEVEL ${r.level + 1} ${r.knockout ? 'CLEARED' : '· TRY AGAIN'}</div>
       <div class="stats">
         <div><span>SQUAD</span><b>${r.count}</b></div>
         <div><span>TIER</span><b>${r.tier + 1}</b></div>
-        <div><span>DISTANCE</span><b>${Math.floor(r.distance)} m</b></div>
       </div>
-      <div class="world">${r.tierName}</div>
-      <div class="cta">TAP TO RUN AGAIN</div>`;
-    this.overlay.className = 'overlay visible results';
+      <div class="breakdown">
+        <div><span>Obstacles ${r.obstaclesDestroyed}/${r.obstaclesTotal}</span><b>${COIN}${fmt(r.obstacleCoins)}</b></div>
+        ${bossLine}
+        <div><span>Income bonus</span><b>×${r.income.toFixed(2)}</b></div>
+        <div class="total"><span>TOTAL</span><b>${COIN}${fmt(r.total)}</b></div>
+      </div>
+      <div class="cta">TAP TO CONTINUE</div>`;
+    this.overlay.className = `overlay visible results ${r.knockout ? 'win' : 'lose'}`;
     this.root.classList.add('in-menu');
   }
 

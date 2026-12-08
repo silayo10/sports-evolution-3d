@@ -23,7 +23,9 @@ No physics engine, no external 3D assets: every model is built procedurally from
 | `npm run build:native` | Build with relative base (`--mode native`) and `cap sync` into ios/android |
 
 Debug handle: `window.__game` in the browser console, e.g. `__game.setTier(4, true)` (animated Tier 5),
-`__game.addXp(50)`, `__game.run.count = 20; __game.syncSquad()`, `__game.player.position.z = -420` (jump to finish).
+`__game.addXp(50)`, `__game.run.count = 20; __game.syncSquad()`, `__game.player.position.z = -425` (jump to finish).
+Reset progress: `localStorage.removeItem('sports-evolution-3d:save')`. Test a level with a given save by writing that key
+before load (see `SaveState` in `src/meta/SaveData.ts`).
 
 ## Deploy / playtest
 `.github/workflows/deploy-preview.yml` runs tests, builds, and deploys to GitHub Pages on every push to `main`
@@ -40,23 +42,30 @@ for iOS, Android Studio for Android). On such a machine: `npm run build:native`,
 src/
   main.ts            boot: creates Game for the default sport, exposes window.__game
   style.css          9:16 frame, HUD, popups, overlays
-  core/              Game.ts (scene owner, state machine menu→run→results, gate reactions, tier-up juice),
+  core/              Game.ts (scene owner, state machine menu→run→boss→results, gate/obstacle/boss reactions, juice),
                      Loop.ts (fixed 60 Hz step), Time.ts (time scale + hit-stop)
   render/            Renderer.ts (9:16 letterbox, DPR ≤ 2), ToonMaterials.ts, Outline.ts, ModelBuilder.ts (single models),
+                     CanvasLabel.ts (outlined text on a plane: HP counters, ramp labels),
                      InstancedModel.ts (many copies of a ModelSpec, 2 draw calls/part), CameraRig.ts (follow, zoom, shake)
   input/             DragInput.ts (pointer events → lateral target; pure dragToLateral())
-  world/             Track.ts (recycled stadium chunks), Arena.ts (sky, fog, lights), FinishLine.ts
+  world/             Track.ts (recycled stadium chunks), Arena.ts (sky, fog, lights), FinishLine.ts,
+                     BonusRamp.ts (inclined ×2/×3/×5/×10 bands + boss platform)
   entities/          Player.ts (leader rig, launcher swap animation, squash), Squad.ts (instanced followers),
-                     athlete.ts (shared body spec + MOUNT), Projectile.ts (instanced pool + trail history), Gate.ts
+                     athlete.ts (shared body spec + MOUNT), Projectile.ts (instanced pool + trail history), Gate.ts,
+                     Obstacle.ts (HP barrier + label), Boss.ts (giant boss, hit wobble, exploding death)
   systems/           FireSystem.ts (volleys from leader + squad), GateSystem.ts (gate rows, runner + projectile crossings),
-                     gateMath.ts (pure gate rules), evolution.ts (pure XP → tier)
+                     ObstacleSystem.ts (projectile hits + AoE splash, runner collisions),
+                     gateMath.ts (pure gate rules), evolution.ts (pure XP → tier), economy.ts (pure coin rules),
+                     ramp.ts (pure ramp geometry + multipliers)
+  meta/              Upgrades.ts (pure costs/effects), SaveData.ts (localStorage load/sanitize/save, tryBuy)
   fx/                Particles.ts (one instanced burst mesh), Trails.ts (additive ribbon streaks), PopupText.ts (DOM floating text)
-  config/            types.ts (schema), sportsConfig.ts (registry), validate.ts, sports/<id>.ts, levels.ts (gate layouts)
-  ui/                Hud.ts (distance, evolution gauge, tier card, squad badge, banner, flash, menu/results overlay)
-tests/               Vitest: config schema, gate math, evolution, level layout, input mapping, viewport fit
+  config/            types.ts (schema), sportsConfig.ts (registry), validate.ts, sports/<id>.ts,
+                     levels.ts (LEVEL_1 hand-made + levelFor(n) seeded generator)
+  ui/                Hud.ts (coins, level, gauge, tier card, squad badge, boss bar, multiplier, banner, flash,
+                     menu + upgrade shop, results breakdown), format.ts (12.3K style numbers)
+tests/               Vitest: config schema, gate math, evolution, levels, economy, ramp, upgrades, save, input, viewport
 ```
-Planned later: `entities/{Obstacle,Boss,BonusRamp}.ts`, `systems/EconomySystem.ts`, `meta/{SaveData,Upgrades}.ts`,
-`services/{AudioService,HapticsService,AdService}.ts`, `ui/{SportSelector,UpgradeShop}.ts`.
+Planned later: `services/{AudioService,HapticsService,AdService}.ts`, `ui/SportSelector.ts`.
 
 ## Architecture rules
 - **World axes:** player runs toward **-Z**; +X is right; Y is up. Models face -Z. Track half-width = `TRACK_HALF_WIDTH` (4).
@@ -94,7 +103,23 @@ Planned later: `entities/{Obstacle,Boss,BonusRamp}.ts`, `systems/EconomySystem.t
 - **Evolution:** cumulative XP thresholds `TIER_XP = [0, 20, 50, 95, 155]`. Tier up swaps leader launcher (animated),
   squad equipment, projectile model, and trail style.
 - **Juice budget:** hit sparks capped at 10 bursts per step; crit popups throttled to one per 0.3 s.
-- Levels are sport-agnostic gate layouts in `config/levels.ts` (distances in metres, world z = −distance).
+- Levels are sport-agnostic layouts in `config/levels.ts` (distances in metres, world z = −distance).
+
+## Gameplay rules (Phase 3)
+- **Obstacles:** level rows reference `kind` = index into the sport's `obstacles` (wraps), so layouts work for every sport.
+  Kinds by convention: 0 light, 1 small, 2 heavy/wide. Obstacle rows sit ~20–25 m after a gate row (gates absorb shots,
+  so that is the clear firing window); tests enforce ≥ 8 m from any gate row.
+  Projectiles deal `p.damage`; Tier `aoeRadius` splashes 50% to neighbours. Shot-down obstacles pay `obstacleCoins(hp)`.
+  Running into a live one costs `runnerCollisionLoss()` (≤ 35% of squad + 1, never below 1) and a 0.5 s stumble.
+- **Boss fight:** after the finish line the runner climbs 4 bands of 12 m at 6 m/s. Shots arc to `boss.aimPoint`
+  (`FireSystem.aim`). Damage × band multiplier. Knockout pays `bossCoins × band`; reaching the top fires 2 more seconds
+  (`LAST_STAND`), then a failed fight pays half the damage share. Knockout advances `save.level`.
+- **Coins:** results total = (obstacle coins + boss coins) × Income multiplier, banked to the save.
+- **Upgrades** (`meta/Upgrades.ts`): Starting Tier (0–4), Fire Rate (+0.5/s per level), Starting Squad (+1), Income (+0.25×).
+  Applied in `Game.applyUpgradesToRun()`. Global for now (not per sport).
+- **Level scaling:** `levelFor(n)` reuses Level 1's rhythm with seeded gate side swaps / value nudges and HP × 1.4ⁿ.
+- **Balance reference (bot that picks the best gate each row):** L1 fresh → knockout at ×10, ~480 coins.
+  L2 with no upgrades → "SO CLOSE" ~15%. L2 after ~660 coins of upgrades → knockout at ×5. Keep that shape when tuning.
 
 ## How to add a new sport
 1. Create `src/config/sports/<id>.ts` exporting a `SportConfig` (copy `football.ts` as a template).
@@ -140,12 +165,15 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [x] FX: particle bursts, ribbon trails (wind/spark/fire/plasma), popup numbers, CRIT!, squash-and-stretch
 - [x] Level 1 layout (430 m, 11 gate rows), finish arch, menu → run → results → restart loop
 
-### Phase 3 — Obstacles, Bosses & Meta
-- [ ] HP barriers with counters + squash on hit (use `p.damage`; Tier 5 `aoeRadius` splash not applied yet)
-- [ ] Finish line + bonus ramp (x2 → x3 → x5 → x10)
-- [ ] Football boss fight (5-Man Defensive Line Wall)
-- [ ] Coins + results screen
-- [ ] localStorage upgrades: Starting Tier, Fire Rate/Count, Income Multiplier
+### Phase 3 — Obstacles, Bosses & Meta ✅
+- [x] HP barriers (tackling dummy, cone, sled) with floating HP counters, squash on hit, shatter + coin burst
+- [x] Tier 5 AoE splash damage with shockwave rings
+- [x] Runner collisions cost squad members (red flash, stumble)
+- [x] Bonus ramp ×2 → ×3 → ×5 → ×10 with incline, pillars, HUD multiplier badge
+- [x] Football boss (5-Man Defensive Line Wall): HP bar, damage numbers, crits, low-HP shake, exploding knockout + slow-mo
+- [x] Coins (HUD counter, flying coins), results breakdown (obstacles, boss × band, income)
+- [x] localStorage save (sanitized) + upgrade shop: Starting Tier, Fire Rate, Starting Squad, Income
+- [x] Level progression with seeded generated levels after Level 1
 
 ### Phase 4 — All 11 Sports & Unlockables
 - [ ] Config for Baseball, Basketball, Golf, Soccer, Tennis, Ice Hockey, Lacrosse, Rugby, Field Hockey, Volleyball
@@ -158,11 +186,12 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [ ] HapticsService (@capacitor/haptics, web no-op)
 - [ ] AdService interface + mock (2x coins, free mid-run tier upgrade)
 
-**Next up:** Phase 3 — obstacle rows in `levels.ts` (sport obstacle ids), HP barriers hit by projectiles and blocking the runner
-(lose squad members on contact), then bonus ramp + 5-Man Defensive Line boss, coins, and the localStorage upgrade shop.
-Balance note: a decent route ends Level 1 around Tier 4 with ~150-200 squad; Tier 5 needs smart XP/Tech routing.
+**Next up:** Phase 4 — fill `src/config/sports/` for the other 10 sports (each needs 3 obstacles + boss so obstacle kinds
+0/1/2 map sensibly), add `ui/SportSelector.ts` in the menu, decide per-sport vs global progress (save currently global:
+add `save.sports[id].level` with a v2 migration), unlockable skins/trails, Daily Challenge.
 
 ### Known notes
 - `npm audit` flags `tar` via `@capacitor/cli` (dev-only tooling, not shipped in the game bundle).
 - Bundle is ~585 KB (148 KB gzip), mostly Three.js; fine for now, code-split later if needed.
 - Tier-up disposes the old projectile pool, so in-flight shots vanish under the flash (intentional for now).
+- Obstacles use per-instance meshes (≈ 31 per level, fine). If levels get much denser, instance them like projectiles.

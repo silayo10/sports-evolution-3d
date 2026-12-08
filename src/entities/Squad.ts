@@ -63,7 +63,7 @@ export class Squad {
     for (let i = next; i < this.visible; i++) removed.push(this.members[i].pos.clone());
     for (let i = this.visible; i < next; i++) {
       const m = this.members[i];
-      m.pos.set(leader.x, 0, leader.z + 0.5);
+      m.pos.set(leader.x, leader.y, leader.z + 0.5);
       m.scale = 0;
     }
     this.visible = next;
@@ -90,13 +90,14 @@ export class Squad {
       const k = Math.min(1, dt * (9 - (i % 5)));
       m.pos.x += (tx - m.pos.x) * k;
       m.pos.z = leader.z + f.y;
+      m.pos.y = leader.y;
       m.scale += (1 - m.scale) * Math.min(1, dt * 10);
     }
     if (!this.model) return;
     for (let i = 0; i < this.visible; i++) {
       const m = this.members[i];
       const bob = running ? Math.abs(Math.sin(this.t * 12 + m.phase)) * 0.12 : 0;
-      tmpP.set(m.pos.x, bob, m.pos.z);
+      tmpP.set(m.pos.x, m.pos.y + bob, m.pos.z);
       tmpQ.identity();
       const s = FOLLOWER_SCALE * m.scale;
       tmpS.set(s, s, s);

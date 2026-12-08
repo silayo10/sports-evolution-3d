@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyCount, effectiveFireRate, gateLabel, isGood, toneOf, MAX_COUNT, MAX_FIRE_RATE } from '../src/systems/gateMath';
 import { tierForXp, tierProgress, xpToNextTier, TIER_XP, MAX_TIER } from '../src/systems/evolution';
-import { LEVELS } from '../src/config/levels';
+import { levelFor } from '../src/config/levels';
 
 describe('gate math', () => {
   it('adds, subtracts, multiplies, divides', () => {
@@ -56,6 +56,7 @@ describe('evolution', () => {
 });
 
 describe('levels', () => {
+  const LEVELS = [0, 1, 2, 5].map(levelFor);
   it.each(LEVELS.map((l) => [l.id, l] as const))('%s rows are in order and inside the track', (_id, level) => {
     let last = 0;
     for (const row of level.rows) {

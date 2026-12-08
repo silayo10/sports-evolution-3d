@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type PopupStyle = 'good' | 'bad' | 'tier' | 'crit' | 'xp' | 'rate' | 'tech';
+export type PopupStyle = 'good' | 'bad' | 'tier' | 'crit' | 'xp' | 'rate' | 'tech' | 'coin' | 'dmg';
 
 interface Popup {
   el: HTMLDivElement;
