@@ -51,6 +51,9 @@ import { AudioService } from '../services/AudioService';
 import { HapticsService } from '../services/HapticsService';
 import { createAdService, type AdService } from '../services/AdService';
 import { Loop } from './Loop';
+import { FPS_WINDOW, castShadows, nextGfx, type GfxLevel } from '../render/Quality';
+import { toonRim } from '../render/ToonMaterials';
+import { glowSettings } from '../render/Glow';
 import { Time } from './Time';
 
 export type GameState = 'menu' | 'run' | 'smash' | 'portal' | 'results';
@@ -124,6 +127,12 @@ export class Game {
   /** The boss is marching at the planted hero. */
   private bossFight = false;
   private bossSpeed = 0;
+  /** Graphics level (render/Quality.ts) + the FPS sample that may lower it. */
+  private gfx: GfxLevel = 2;
+  /** Auto-lowering on slow devices (tests switch it off). */
+  autoGfx = true;
+  private fpsTime = 0;
+  private fpsFrames = 0;
   /** Boss intro progress in real seconds (null = not playing). */
   private introT: number | null = null;
   /** Seconds until the boss's next slam lands. */
@@ -317,6 +326,52 @@ export class Game {
     return worldEntry(this.save, this.sport.id);
   }
 
+  /**
+   * Graphics level: 2 = shadow map (hero, boss, blocks cast; track + ground receive) + rim light + glows,
+   * 1 = no shadows, 0 = also no rim / glows and pixel ratio 1.
+   */
+  setGfx(level: GfxLevel): void {
+    this.save.settings.gfx = level;
+    writeSave(this.save);
+    this.applyGfx(level);
+  }
+
+  private applyGfx(level: GfxLevel): void {
+    const shadows = level >= 2;
+    const r = this.renderer.three;
+    const changed = r.shadowMap.enabled !== shadows;
+    this.gfx = level;
+    r.shadowMap.enabled = shadows;
+    r.shadowMap.type = THREE.PCFShadowMap;
+    this.arena.sun.castShadow = shadows;
+    this.player.setRealShadows(shadows);
+    if (this.boss) castShadows(this.boss.root, shadows);
+    this.blocks.castShadows(shadows);
+    toonRim.value = level >= 1 ? 0.32 : 0;
+    glowSettings.enabled = level >= 1;
+    r.setPixelRatio(level === 0 ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.resize();
+    if (changed) {
+      this.scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (!m) return;
+        for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true;
+      });
+    }
+  }
+
+  /** Steps graphics down while running below MIN_FPS (sampled over FPS_WINDOW seconds of play). */
+  private sampleFps(frameDt: number): void {
+    if (!this.autoGfx || this.paused || (this.state !== 'run' && this.state !== 'smash')) return;
+    this.fpsTime += frameDt;
+    this.fpsFrames++;
+    if (this.fpsTime < FPS_WINDOW) return;
+    const next = nextGfx(this.gfx, this.fpsFrames / this.fpsTime);
+    this.fpsTime = 0;
+    this.fpsFrames = 0;
+    if (next !== this.gfx) this.setGfx(next);
+  }
+
   /** Unlocked by progress, or by test mode (which never touches the save's progress). */
   private worldOpen(id: string, order = this.order): boolean {
     return this.testMode || isWorldUnlocked(this.save, order, id);
@@ -400,6 +455,7 @@ export class Game {
     this.audio.setEngine(0);
     this.audio.setCrowd(0.4);
     this.state = 'menu';
+    this.applyGfx(this.save.settings.gfx as GfxLevel);
     this.player.visual.celebrate(false); // back to idle
     this.showMenu();
   }
@@ -795,7 +851,8 @@ export class Game {
     const ball = applySkin(tier.projectile, equippedSkin(this.save));
     this.player.setTier(tier, animate, ball);
     this.pool.dispose();
-    this.pool = new ProjectilePool(this.scene, ball);
+    // energy tiers (4–5) get a halo in their trail color
+    this.pool = new ProjectilePool(this.scene, ball, 400, this.run.tier >= 3 ? tier.trailColor ?? ball.parts[0].color : null);
     this.fire.setTier(tier, this.pool);
     const trail = equippedTrail(this.save);
     if (trail?.colors) this.trails.setRamp(trail.colors, trail.width ?? 0.3);
@@ -1192,6 +1249,7 @@ export class Game {
   }
 
   private render(frameDt: number): void {
+    this.sampleFps(frameDt);
     this.pool.sync();
     this.trails.update(this.pool.active);
     this.blocks.sync(this.player.position.z, frameDt);

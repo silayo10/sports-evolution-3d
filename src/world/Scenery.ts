@@ -54,6 +54,7 @@ export class Scenery {
 
     // Ground: a wide plane that follows the player (it is a flat colour, so moving it is invisible).
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(500, 500), ToonMaterials.get(cfg.ground));
+    ground.receiveShadow = true;
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = GROUND_Y;
     this.follow.add(ground);

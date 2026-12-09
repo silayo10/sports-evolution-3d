@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { ArenaTheme, ModelSpec, TierConfig } from '../config/types';
 import type { ResolvedJersey } from '../config/jerseys';
 import { buildModel } from '../render/ModelBuilder';
+import { castShadows } from '../render/Quality';
 import { TRACK_HALF_WIDTH } from '../world/Track';
 import { MOUNT } from './athlete';
 import { ProceduralVisual, type AthleteVisual } from './AthleteVisual';
@@ -41,6 +42,8 @@ export class Player {
   private readonly tmp = new THREE.Vector3();
 
   private ballInHand = true;
+  /** Blob shadow (used when real shadows are off). */
+  private blob!: THREE.Mesh;
 
   constructor(theme: ArenaTheme, visual?: AthleteVisual, readonly holdsBall = false) {
     this.visual = visual ?? new ProceduralVisual(theme);
@@ -54,6 +57,7 @@ export class Player {
     );
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.02;
+    this.blob = shadow;
     this.root.add(shadow, this.body);
   }
 
@@ -86,6 +90,12 @@ export class Player {
     this.launcher = next;
     this.swapT = animate ? 0 : 1;
     if (animate) this.bounce(1);
+  }
+
+  /** Real shadow map on: drop the fake blob and let the body cast. */
+  setRealShadows(on: boolean): void {
+    this.blob.visible = !on;
+    castShadows(this.body, on);
   }
 
   /** Hide the launcher (store showcase: it would cover the jersey). */

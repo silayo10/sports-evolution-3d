@@ -48,6 +48,11 @@ export class InstancedModel {
     this.scene.add(mesh);
   }
 
+  /** Cast shadows from the parts (never the outline hulls). */
+  setShadow(on: boolean): void {
+    for (const mesh of this.meshes) if (mesh.renderOrder === 0) mesh.castShadow = on;
+  }
+
   setMatrixAt(i: number, m: THREE.Matrix4): void {
     for (const mesh of this.meshes) mesh.setMatrixAt(i, m);
   }

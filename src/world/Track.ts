@@ -65,9 +65,11 @@ export class Track {
     for (let i = 0; i < CHUNK_LEN / STRIPE_LEN; i++) {
       const z = -i * STRIPE_LEN - STRIPE_LEN / 2;
       const stripe = new THREE.Mesh(stripeGeo, ToonMaterials.get(i % 2 ? t.turfAlt : t.turf));
+      stripe.receiveShadow = true;
       stripe.position.set(0, -depth / 2, z);
       g.add(stripe);
       const line = new THREE.Mesh(lineGeo, ToonMaterials.get(t.lines));
+      line.receiveShadow = true;
       line.position.set(0, 0.01, -i * STRIPE_LEN);
       g.add(line);
       for (const hx of [-1.4, 1.4]) {

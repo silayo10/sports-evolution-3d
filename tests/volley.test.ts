@@ -43,3 +43,13 @@ describe('test mode switch', () => {
     expect(readTestMode('', s)).toBe(false);
   });
 });
+
+describe('graphics auto quality', () => {
+  it('steps down one level at a time below the FPS floor, never up, never below 0', async () => {
+    const { nextGfx, MIN_FPS } = await import('../src/render/Quality');
+    expect(nextGfx(2, MIN_FPS - 5)).toBe(1);
+    expect(nextGfx(1, MIN_FPS - 5)).toBe(0);
+    expect(nextGfx(0, 5)).toBe(0);
+    expect(nextGfx(1, 60)).toBe(1);
+  });
+});

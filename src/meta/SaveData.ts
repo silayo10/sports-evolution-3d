@@ -37,7 +37,8 @@ export interface SaveState {
   jerseys: { owned: string[]; equipped: string };
   stats: Record<StatKey, number>;
   daily: DailyState;
-  settings: { sound: boolean; haptics: boolean };
+  /** gfx: graphics level 0..2 (render/Quality.ts); auto-lowered on slow devices and remembered. */
+  settings: { sound: boolean; haptics: boolean; gfx: number };
 }
 
 export const SAVE_KEY = 'sports-evolution-3d:save';
@@ -65,7 +66,7 @@ export function freshSave(): SaveState {
     jerseys: { owned: ['home', 'away'], equipped: 'home' },
     stats: { knockouts: 0, worldsCleared: 0, maxTier: 1, bestBalls: 1, blocksBroken: 0, dailiesDone: 0, runs: 0 },
     daily: { date: '', progress: 0, claimed: false },
-    settings: { sound: true, haptics: true },
+    settings: { sound: true, haptics: true, gfx: 2 },
   };
 }
 
@@ -138,6 +139,7 @@ export function loadSave(storage: KV | null = defaultStorage()): SaveState {
     for (const k of ['sound', 'haptics'] as const) {
       if (typeof raw.settings?.[k] === 'boolean') s.settings[k] = raw.settings[k];
     }
+    if (raw.settings?.gfx !== undefined) s.settings.gfx = int(raw.settings.gfx, 0, 2);
     if (raw.v !== 3 && raw.v !== 4) {
       // v1/v2: different game structure. Refund upgrades into World 1, keep cosmetics/settings and comparable stats.
       worldEntry(s, s.world).coins = num(raw.coins, 0, 1e300) + legacyUpgradeRefund(raw.upgrades);

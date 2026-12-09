@@ -13,6 +13,17 @@ export class Arena {
     scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xffffff, 2.2);
     this.sun.position.set(-4, 10, 6);
+    // Shadow map follows the hero: a tight box around them keeps it sharp and cheap (enabled by graphics level).
+    const sc = this.sun.shadow.camera;
+    sc.left = -10;
+    sc.right = 10;
+    sc.top = 18;
+    sc.bottom = -12;
+    sc.near = 1;
+    sc.far = 40;
+    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.bias = -0.0008;
+    this.sun.shadow.normalBias = 0.03;
     scene.add(this.sun, this.sun.target);
   }
 
@@ -23,7 +34,7 @@ export class Arena {
   }
 
   update(playerZ: number): void {
-    this.sun.position.z = playerZ + 6;
+    this.sun.position.set(-4, 10, playerZ + 6);
     this.sun.target.position.set(0, 0, playerZ);
   }
 }

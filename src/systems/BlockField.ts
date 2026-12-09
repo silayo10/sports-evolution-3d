@@ -112,6 +112,10 @@ export class BlockField {
     this.rows.sort((a, b) => a.at - b.at);
   }
 
+  castShadows(on: boolean): void {
+    for (const m of this.models) m.setShadow(on);
+  }
+
   clear(): void {
     for (const m of this.models) m.dispose();
     this.gems?.dispose();
