@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { glowHalo, glowSettings } from '../render/Glow';
 import { ToonMaterials } from '../render/ToonMaterials';
 import { addOutline } from '../render/Outline';
 
@@ -9,6 +10,8 @@ export class Portal {
   readonly root = new THREE.Group();
   private readonly mat: THREE.ShaderMaterial;
   private readonly ring: THREE.Mesh;
+  private readonly halo: THREE.Mesh;
+  private t = 0;
 
   constructor(z: number, a: string, b: string) {
     this.mat = new THREE.ShaderMaterial({
@@ -38,13 +41,18 @@ export class Portal {
     const base = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.4, 2), ToonMaterials.get('#2d3142'));
     base.position.y = 0.2;
     addOutline(base, 0.05);
-    this.root.add(disc, this.ring, base);
+    this.halo = glowHalo(a, RADIUS * 4.2, 0.8);
+    this.halo.position.set(0, RADIUS + 0.3, -0.3);
+    this.root.add(this.halo, disc, this.ring, base);
     this.root.position.z = z;
   }
 
   update(dt: number): void {
     this.mat.uniforms.uTime.value += dt;
     this.ring.rotation.z += dt * 0.6;
+    this.t += dt;
+    this.halo.visible = glowSettings.enabled;
+    this.halo.scale.setScalar(1 + Math.sin(this.t * 2.4) * 0.06);
   }
 
   dispose(scene: THREE.Scene): void {

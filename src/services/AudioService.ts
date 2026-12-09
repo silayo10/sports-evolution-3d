@@ -1,5 +1,11 @@
 import type { HitSound } from '../config/types';
 import { Throttle } from './throttle';
+import { midiHz, songFor, triad, type Song } from './song';
+
+/** Music layers: menu = bass + chord stabs; run = + drums + lead; boss = everything, driving + lead an octave up. */
+export type MusicLayer = 'off' | 'menu' | 'run' | 'boss';
+const MUSIC_VOL = 0.2;
+const LOOKAHEAD = 0.12;
 
 type Ctx = AudioContext;
 
@@ -40,6 +46,13 @@ export class AudioService {
   private readonly throttle = new Throttle();
   private engine: (Loop & { filter: BiquadFilterNode }) | null = null;
   private crowd: Loop | null = null;
+  private musicOut: GainNode | null = null;
+  private song: Song | null = null;
+  private songWorld = -1;
+  private layer: MusicLayer = 'off';
+  private step = 0;
+  private nextStep = 0;
+  private timer: ReturnType<typeof setInterval> | null = null;
 
   /** Create/resume the AudioContext. Must be called from a user gesture (iOS requirement). */
   unlock(): void {
@@ -63,6 +76,120 @@ export class AudioService {
       });
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
+    this.applyMusic();
+  }
+
+  // ── music ─────────────────────────────────────────────────
+
+  /** Choose the world's song and how much of it plays (applied once audio is unlocked). */
+  setMusic(world: number, layer: MusicLayer): void {
+    if (world !== this.songWorld) {
+      this.songWorld = world;
+      this.song = songFor(world);
+      this.step = 0;
+    }
+    this.layer = layer;
+    this.applyMusic();
+  }
+
+  private applyMusic(): void {
+    const c = this.ctx;
+    if (!c || !this.master) return;
+    if (!this.musicOut) {
+      this.musicOut = c.createGain();
+      this.musicOut.gain.value = 0;
+      this.musicOut.connect(this.master);
+    }
+    const vol = this.layer === 'off' ? 0 : this.layer === 'menu' ? MUSIC_VOL * 0.7 : MUSIC_VOL;
+    this.musicOut.gain.setTargetAtTime(vol, c.currentTime, 0.4);
+    if (this.layer !== 'off' && !this.timer) {
+      this.nextStep = c.currentTime + 0.05;
+      this.timer = setInterval(() => this.schedule(), 25);
+    }
+  }
+
+  /** Lookahead sequencer: schedule every 16th note that starts in the next LOOKAHEAD seconds. */
+  private schedule(): void {
+    const c = this.ctx;
+    const song = this.song;
+    if (!c || !song || !this.musicOut) return;
+    if (c.state !== 'running') {
+      this.nextStep = c.currentTime + 0.05;
+      return;
+    }
+    const boss = this.layer === 'boss';
+    const sixteenth = 60 / (song.bpm * (boss ? 1.08 : 1)) / 4;
+    while (this.nextStep < c.currentTime + LOOKAHEAD) {
+      if (this.layer !== 'off') this.playStep(song, this.step, this.nextStep, boss);
+      this.nextStep += sixteenth;
+      this.step++;
+    }
+  }
+
+  private playStep(song: Song, step: number, t: number, boss: boolean): void {
+    const c = this.ctx!;
+    const out = this.musicOut!;
+    const s = step % 16;
+    const bar = Math.floor(step / 16) % song.chords.length;
+    const deg = song.chords[bar];
+    const chordRoot = song.root + song.scale[deg % song.scale.length] + 12 * Math.floor(deg / song.scale.length);
+    const full = this.layer !== 'menu';
+    // bass: plucky filtered saw
+    const b = song.bass[s];
+    if (b) this.note(c, out, midiHz(chordRoot + (b === 2 ? 12 : 0)), t, 0.18, 'sawtooth', 0.32, 900);
+    // chord stabs on the off-beats
+    if (s % 4 === 2) for (const m of triad(song, deg)) this.note(c, out, midiHz(m), t, 0.14, 'triangle', 0.09, 2600);
+    if (!full) return;
+    // drums
+    if (song.kick[s] || (boss && s % 4 === 0)) this.kick(c, out, t);
+    if (song.snare[s]) this.hit(c, out, t, 'bandpass', 1800, 0.12, 0.28);
+    if (song.hat[s] || boss) this.hit(c, out, t, 'highpass', 7000, 0.035, 0.09);
+    // lead melody (2-bar phrase), an octave up in the boss fight
+    const l = song.lead[step % 32];
+    if (l !== null) this.note(c, out, midiHz(chordRoot + 24 + l + (boss ? 12 : 0)), t, 0.16, 'square', 0.07, 3200);
+  }
+
+  private note(c: Ctx, out: AudioNode, f: number, t: number, dur: number, type: OscillatorType, vol: number, cutoff: number): void {
+    const o = c.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(f, t);
+    const lp = c.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(cutoff, t);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    o.connect(lp).connect(g).connect(out);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+
+  private kick(c: Ctx, out: AudioNode, t: number): void {
+    const o = c.createOscillator();
+    o.frequency.setValueAtTime(140, t);
+    o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.55, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    o.connect(g).connect(out);
+    o.start(t);
+    o.stop(t + 0.22);
+  }
+
+  private hit(c: Ctx, out: AudioNode, t: number, type: BiquadFilterType, freq: number, dur: number, vol: number): void {
+    if (!this.noise) return;
+    const src = c.createBufferSource();
+    src.buffer = this.noise;
+    const f = c.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    const g = c.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(f).connect(g).connect(out);
+    src.start(t, Math.random() * 0.5);
+    src.stop(t + dur + 0.02);
   }
 
   get unlocked(): boolean {
@@ -247,6 +374,24 @@ export class AudioService {
     if (!c) return;
     this.burst(c, 2.2, { freq: 700, q: 0.6, vol: 0.28 * intensity, attack: 0.35 });
     this.burst(c, 1.6, { filter: 'highpass', freq: 2500, vol: 0.1 * intensity, attack: 0.3, delay: 0.1 });
+  }
+
+  /** Boss intro sting: a low brass-like stab chord and a falling boom. */
+  bossSting(): void {
+    const c = this.ready();
+    if (!c) return;
+    [98, 147, 196, 233].forEach((f) => this.tone(c, f, 1.1, { type: 'sawtooth', vol: 0.07, attack: 0.01, to: f * 0.97 }));
+    this.tone(c, 70, 1.2, { to: 32, vol: 0.5 });
+    this.burst(c, 0.6, { filter: 'lowpass', freq: 1800, to: 150, vol: 0.35 });
+    this.roar(1.2);
+  }
+
+  /** Boss ground slam: a heavy thud with gravel. */
+  slam(): void {
+    const c = this.ready('slam', 0.3);
+    if (!c) return;
+    this.tone(c, 75, 0.5, { to: 30, vol: 0.55 });
+    this.burst(c, 0.45, { filter: 'lowpass', freq: 1200, to: 120, vol: 0.35 });
   }
 
   bossHit(): void {

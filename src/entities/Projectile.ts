@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { ModelSpec, SpinStyle } from '../config/types';
 import { InstancedModel } from '../render/InstancedModel';
+import { GlowSprites } from '../render/Glow';
 
 /** World scale for projectiles so they read clearly on a phone screen. */
 const PROJECTILE_SCALE = 1.5;
@@ -67,8 +68,12 @@ export class ProjectilePool {
   private readonly model: InstancedModel;
   private readonly spin: SpinStyle;
 
-  constructor(scene: THREE.Scene, spec: ModelSpec, readonly capacity = 400) {
+  private readonly glow: GlowSprites | null;
+
+  /** `glow` = halo color for energy-tier balls (null = none). */
+  constructor(scene: THREE.Scene, spec: ModelSpec, readonly capacity = 400, glow: string | null = null) {
     this.model = new InstancedModel(scene, spec, capacity, PROJECTILE_SCALE);
+    this.glow = glow ? new GlowSprites(scene, glow, 2.2, capacity) : null;
     this.spin = spec.spin ?? 'none';
     for (let i = 0; i < capacity; i++) this.free.push(new Projectile());
   }
@@ -104,6 +109,7 @@ export class ProjectilePool {
 
   dispose(): void {
     this.model.dispose();
+    this.glow?.dispose();
   }
 
   update(dt: number): void {
@@ -139,7 +145,9 @@ export class ProjectilePool {
       const p = this.active[i];
       tmpM.compose(p.pos, tmpQ.setFromEuler(p.rot), tmpS);
       this.model.setMatrixAt(i, tmpM);
+      this.glow?.setAt(i, p.pos);
     }
     this.model.commit(n);
+    this.glow?.commit(n);
   }
 }

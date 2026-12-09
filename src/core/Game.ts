@@ -28,7 +28,7 @@ import { MAX_TIER, TIER_XP, tierForXp, tierProgress, xpToNextTier } from '../sys
 import { blockCoins, blockGems, bossCoins, bossGems, totalCoins } from '../systems/economy';
 import {
   worldDamageScale, BLOCK_HALF_DEPTH, AD_BONUS_BALLS, BOSS_APPROACH, BOSS_AT, BOSS_PUSHBACK, BOSS_SLAM_EVERY, HIT_GRACE, HIT_LOSS, PORTAL_AT, PORTAL_SPEED,
-  RUNWAY_SPEED, SLAM_LOSS, ballsAfterHit, ZONE_END, ZONE_LEN, ZONE_SPEED, ZONE_START,
+  PLANT_AT, RUNWAY_SPEED, SLAM_LOSS, ballsAfterHit, ZONE_LEN, ZONE_SPEED, ZONE_START,
   depthFraction,
 } from '../systems/smashZone';
 import {
@@ -51,6 +51,9 @@ import { AudioService } from '../services/AudioService';
 import { HapticsService } from '../services/HapticsService';
 import { createAdService, type AdService } from '../services/AdService';
 import { Loop } from './Loop';
+import { FPS_WINDOW, castShadows, nextGfx, type GfxLevel } from '../render/Quality';
+import { toonRim } from '../render/ToonMaterials';
+import { glowSettings } from '../render/Glow';
 import { Time } from './Time';
 
 export type GameState = 'menu' | 'run' | 'smash' | 'portal' | 'results';
@@ -68,6 +71,8 @@ const WINDUP_MAX = 0.16;
 const WINDUP_SHARE = 0.5;
 /** Seconds of stumble before the results appear after a knockout. */
 const KO_PAUSE = 1.1;
+/** Boss intro (real seconds): camera swings to the boss, name card, roar. Gameplay holds still meanwhile. */
+const INTRO_TIME = 1.8;
 /** The boss rears back this long before each slam lands (the telegraph). */
 const SLAM_WINDUP = 0.45;
 /** The boss touches the hero when its front gets this close (m). */
@@ -122,6 +127,16 @@ export class Game {
   /** The boss is marching at the planted hero. */
   private bossFight = false;
   private bossSpeed = 0;
+  /** Graphics level (render/Quality.ts) + the FPS sample that may lower it. */
+  private gfx: GfxLevel = 2;
+  /** Auto-lowering on slow devices (tests switch it off). */
+  autoGfx = true;
+  private fpsTime = 0;
+  private fpsFrames = 0;
+  /** The portal swirl wipe has started (once per clear). */
+  private portalWipe = false;
+  /** Boss intro progress in real seconds (null = not playing). */
+  private introT: number | null = null;
   /** Seconds until the boss's next slam lands. */
   private slamIn = 0;
   private winding = false;
@@ -147,6 +162,7 @@ export class Game {
   private doubled = false;
   private daily: DailyChallenge;
   private readonly tmp = new THREE.Vector3();
+  private readonly tmp2 = new THREE.Vector3();
   /** Playtest mode (`?test`): every world selectable, TEST bar in the menu. */
   readonly testMode = readTestMode(
     typeof location === 'undefined' ? '' : location.search, typeof localStorage === 'undefined' ? null : localStorage,
@@ -313,6 +329,52 @@ export class Game {
     return worldEntry(this.save, this.sport.id);
   }
 
+  /**
+   * Graphics level: 2 = shadow map (hero, boss, blocks cast; track + ground receive) + rim light + glows,
+   * 1 = no shadows, 0 = also no rim / glows and pixel ratio 1.
+   */
+  setGfx(level: GfxLevel): void {
+    this.save.settings.gfx = level;
+    writeSave(this.save);
+    this.applyGfx(level);
+  }
+
+  private applyGfx(level: GfxLevel): void {
+    const shadows = level >= 2;
+    const r = this.renderer.three;
+    const changed = r.shadowMap.enabled !== shadows;
+    this.gfx = level;
+    r.shadowMap.enabled = shadows;
+    r.shadowMap.type = THREE.PCFShadowMap;
+    this.arena.sun.castShadow = shadows;
+    this.player.setRealShadows(shadows);
+    if (this.boss) castShadows(this.boss.root, shadows);
+    this.blocks.castShadows(shadows);
+    toonRim.value = level >= 1 ? 0.32 : 0;
+    glowSettings.enabled = level >= 1;
+    r.setPixelRatio(level === 0 ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.resize();
+    if (changed) {
+      this.scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (!m) return;
+        for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true;
+      });
+    }
+  }
+
+  /** Steps graphics down while running below MIN_FPS (sampled over FPS_WINDOW seconds of play). */
+  private sampleFps(frameDt: number): void {
+    if (!this.autoGfx || this.paused || (this.state !== 'run' && this.state !== 'smash')) return;
+    this.fpsTime += frameDt;
+    this.fpsFrames++;
+    if (this.fpsTime < FPS_WINDOW) return;
+    const next = nextGfx(this.gfx, this.fpsFrames / this.fpsTime);
+    this.fpsTime = 0;
+    this.fpsFrames = 0;
+    if (next !== this.gfx) this.setGfx(next);
+  }
+
   /** Unlocked by progress, or by test mode (which never touches the save's progress). */
   private worldOpen(id: string, order = this.order): boolean {
     return this.testMode || isWorldUnlocked(this.save, order, id);
@@ -387,6 +449,9 @@ export class Game {
     this.adTierUsed = false;
     this.bossFight = false;
     this.koT = null;
+    this.introT = null;
+    this.portalWipe = false;
+    this.cameraRig.setFocus(null);
     this.hitGrace = 0;
     this.paused = false;
     this.cameraRig.setZoom(0);
@@ -394,6 +459,8 @@ export class Game {
     this.audio.setEngine(0);
     this.audio.setCrowd(0.4);
     this.state = 'menu';
+    this.applyGfx(this.save.settings.gfx as GfxLevel);
+    this.audio.setMusic(this.worldIndex, 'menu');
     this.player.visual.celebrate(false); // back to idle
     this.showMenu();
   }
@@ -568,6 +635,7 @@ export class Game {
     this.hud.setCoins(0);
     this.hud.setGems(0);
     this.audio.setCrowd(1);
+    this.audio.setMusic(this.worldIndex, 'run');
     this.updateEngine();
     this.haptics.impact('light');
   }
@@ -582,20 +650,35 @@ export class Game {
     this.haptics.impact('medium');
   }
 
-  /** End of the zone: the hero plants and the boss marches in; it reaches them after BOSS_APPROACH seconds. */
+  /**
+   * The hero reached the plant point: a short boss intro (camera swings to the boss, name card, sting + roar, the boss
+   * rears and slams), then the fight starts — the boss marches in and reaches the hero after BOSS_APPROACH seconds.
+   */
   private startBossFight(): void {
     const boss = this.boss!;
     this.bossFight = true;
+    this.introT = 0;
+    this.pool.clear(); // shots in flight would hang mid-air while the intro holds
+    this.hud.showBoss(this.sport.boss.name);
+    this.hud.showBossCard(this.worldIndex + 1, this.sport.boss.name, INTRO_TIME - 0.25);
+    const at = boss.aimPoint;
+    this.cameraRig.setFocus(this.tmp.set(at.x - 4, at.y + 1.8, boss.frontZ + 13), at);
+    this.audio.bossSting();
+    this.audio.setMusic(this.worldIndex, 'boss');
+    this.haptics.impact('heavy');
+    boss.windup(0.6);
+  }
+
+  /** Intro over: hand the camera back and start the march. */
+  private beginBossMarch(): void {
+    const boss = this.boss!;
+    this.introT = null;
+    this.cameraRig.setFocus(null);
+    this.cameraRig.setZoom(0.85);
     this.bossSpeed = Math.max(0.1, (this.player.position.z - BOSS_CONTACT - boss.frontZ) / BOSS_APPROACH);
     this.slamIn = BOSS_SLAM_EVERY;
     this.winding = false;
-    this.hud.showBoss(this.sport.boss.name);
-    this.hud.showBanner(this.sport.boss.name.toUpperCase(), 'Knock it out — its slams knock balls off you!', 1.6);
-    this.cameraRig.setZoom(0.85);
-    this.cameraRig.addShake(0.3);
     this.audio.whistle();
-    this.audio.roar(0.8);
-    this.haptics.impact('heavy');
   }
 
   /**
@@ -735,6 +818,7 @@ export class Game {
     this.hud.setAdTier(false);
     this.audio.setEngine(0);
     this.audio.setCrowd(0.4);
+    this.audio.setMusic(w, 'menu');
     this.hud.setCoins(wp.coins);
     this.hud.setGems(save.gems);
     const next = this.sports[w + 1] ?? null;
@@ -744,7 +828,13 @@ export class Game {
       world: w + 1, sportName: this.sport.name, nextWorldName: cleared && next ? next.name : null,
       daily: dailyLine, unlocks, doubleOffer: total > 0 && this.ads.isRewardedReady('double_coins'),
       bonusBalls: this.ads.isRewardedReady('bonus_balls') ? AD_BONUS_BALLS : 0,
+      wallet: wp.coins,
     }, {
+      sfx: {
+        tick: () => this.audio.tick(),
+        coin: () => this.audio.coin(),
+        stamp: () => { this.audio.slam(); this.audio.roar(0.7); this.haptics.impact('medium'); },
+      },
       onDouble: () => void this.claimDouble(),
       onBonusRetry: () => void this.claimBonusBalls(true),
       onRetry: () => { if (!this.paused) { this.reset(); this.startRun(); } },
@@ -756,6 +846,7 @@ export class Game {
         this.menuTab = 'upgrades';
         this.loadSport(next);
         this.reset();
+        this.hud.fadeFromWhite(); // arrive in the new world through the portal's white
       },
     });
   }
@@ -769,7 +860,8 @@ export class Game {
     const ball = applySkin(tier.projectile, equippedSkin(this.save));
     this.player.setTier(tier, animate, ball);
     this.pool.dispose();
-    this.pool = new ProjectilePool(this.scene, ball);
+    // energy tiers (4–5) get a halo in their trail color
+    this.pool = new ProjectilePool(this.scene, ball, 400, this.run.tier >= 3 ? tier.trailColor ?? ball.parts[0].color : null);
     this.fire.setTier(tier, this.pool);
     const trail = equippedTrail(this.save);
     if (trail?.colors) this.trails.setRamp(trail.colors, trail.width ?? 0.3);
@@ -890,10 +982,11 @@ export class Game {
     return absorbsProjectiles(g.op);
   }
 
-  private critPopup(crit: boolean, at: THREE.Vector3): void {
+  /** Crits show the damage dealt, big and punchy (throttled so a fan of crits stays readable). */
+  private critPopup(crit: boolean, at: THREE.Vector3, damage = 0): void {
     if (crit && this.clock - this.lastCrit > 0.3) {
       this.lastCrit = this.clock;
-      this.popups.spawn(at, 'CRIT!', 'crit', 0.6);
+      this.popups.spawn(at, damage > 0 ? `CRIT! ${fmt(Math.round(damage * 2))}` : 'CRIT!', 'crit', 0.75);
       this.audio.crit();
     }
   }
@@ -930,7 +1023,7 @@ export class Game {
   private onBlockHit(b: Block, p: Projectile, killed: boolean, crit: boolean): void {
     if (killed) this.onBlockBroken(b);
     else this.audio.tick();
-    this.critPopup(crit, p.pos);
+    this.critPopup(crit, p.pos, p.damage);
     if (!killed && this.sparkBudget-- > 0) {
       this.particles.burst(p.pos, this.kindColors[b.kind][0], { count: 3, speed: 4, size: 0.15, life: 0.3, up: 1 });
     }
@@ -947,6 +1040,16 @@ export class Game {
     this.hud.setCoins(this.run.coins);
     const at = this.tmp.set(b.x, b.height * 0.5, b.z);
     for (const c of this.kindColors[b.kind]) this.particles.burst(at, c, { count: 8, speed: 9, up: 5, size: 0.3, life: 0.8 });
+    // chunky debris tumbling out + a dust ring on the ground
+    this.particles.burst(at, this.kindColors[b.kind][0], { count: 5, speed: 7, up: 7, size: 0.62, life: 1.1, gravity: 20 });
+    this.particles.burst(this.tmp2.set(b.x, 0.2, b.z), '#f4efe6', { count: 12, speed: 4, ring: true, up: 0.4, size: 0.3, life: 0.5, gravity: 0 });
+    if (b.row >= 0 && this.blocks.rowCleared(b)) {
+      // last block of a zone row: a beat of freeze + a pop
+      this.time.freeze(0.05);
+      this.cameraRig.addShake(0.22);
+      this.popups.spawn(this.tmp2.set(0, 2.6, b.z), 'ROW CLEAR!', 'good', 0.8);
+      this.haptics.impact('medium');
+    }
     const s = this.toScreen(at);
     if (this.clock - this.lastCoinPopup > 0.12) {
       this.lastCoinPopup = this.clock;
@@ -982,7 +1085,7 @@ export class Game {
         if (this.sparkBudget-- > 0) {
           this.particles.burst(p.pos, crit ? '#ff8a1f' : '#ffffff', { count: crit ? 6 : 3, speed: 5, size: 0.18, life: 0.3, up: 2 });
         }
-        this.critPopup(crit, p.pos);
+        this.critPopup(crit, p.pos, p.damage);
         this.pool.releaseAt(i);
         this.audio.bossHit();
         if (boss.hit(dmg)) {
@@ -1028,7 +1131,7 @@ export class Game {
       boss.slam();
       const at = this.tmp.set(0, 0.3, boss.frontZ);
       this.particles.burst(at, '#ffffff', { count: 40, speed: 14, ring: true, up: 1, size: 0.35, gravity: 2, life: 0.6 });
-      this.audio.knockout();
+      this.audio.slam();
       this.takeHit(SLAM_LOSS, true, 'SLAM!');
       if (this.koT !== null) return;
     }
@@ -1106,7 +1209,20 @@ export class Game {
           break;
         }
         const boss = this.boss!;
-        if (!this.bossFight && boss.alive && this.distance >= ZONE_END) this.startBossFight();
+        if (!this.bossFight && boss.alive && this.distance >= PLANT_AT) this.startBossFight();
+        if (this.introT !== null) {
+          // boss intro: everything holds still except the boss's roar and the camera
+          this.introT += realDt;
+          this.player.update(realDt, this.player.position.x, 0);
+          if (this.introT > 0.6 && this.introT - realDt <= 0.6) {
+            boss.slam();
+            this.audio.slam();
+            this.cameraRig.addShake(0.5);
+            this.particles.burst(this.tmp.set(0, 0.3, boss.frontZ), '#ffffff', { count: 40, speed: 14, ring: true, up: 1, size: 0.35, gravity: 2, life: 0.6 });
+          }
+          if (this.introT >= INTRO_TIME) this.beginBossMarch();
+          break;
+        }
         if (this.bossFight) this.player.update(dt, this.input.target, 0); // planted: aim, don't run
         else this.advance(dt, ZONE_SPEED, true);
         if (this.koT !== null) break;
@@ -1122,11 +1238,19 @@ export class Game {
         this.portalT += dt;
         this.player.update(dt, 0, this.portalT > 0.8 ? PORTAL_SPEED : 0);
         this.pool.update(dt);
-        if (this.distance >= PORTAL_AT - 0.5) {
+        if (!this.portalWipe && this.distance >= PORTAL_AT - 4) {
+          // camera pushes into the swirl while the wipe spins up; results appear under the white flash
+          this.portalWipe = true;
+          const c = this.tmp.set(0, 3.4, -PORTAL_AT);
+          this.cameraRig.setFocus(new THREE.Vector3(0, 3.6, -PORTAL_AT + 5), c);
           this.audio.portal();
-          this.hud.flash('tier');
-          this.particles.burst(this.tmp.set(0, 3, -PORTAL_AT), this.sport.arena.accent, { count: 60, speed: 12, ring: true, size: 0.3 });
-          this.endRun(true);
+          this.haptics.notify('success');
+          this.particles.burst(c, this.sport.arena.accent, { count: 60, speed: 12, ring: true, size: 0.3 });
+          const a = this.sport.arena;
+          this.hud.portalWipe([a.accent, a.accent2, '#ffffff'], () => {
+            this.cameraRig.setFocus(null);
+            this.endRun(true);
+          });
         }
         break;
       }
@@ -1153,13 +1277,17 @@ export class Game {
   }
 
   private render(frameDt: number): void {
+    this.sampleFps(frameDt);
     this.pool.sync();
     this.trails.update(this.pool.active);
     this.blocks.sync(this.player.position.z, frameDt);
     const { width, height, camera } = this.renderer;
     this.popups.update(frameDt, camera, width, height);
     const s = this.toScreen(this.tmp.copy(this.player.position).setY(this.player.position.y + 2.5));
-    this.hud.setBalls(this.sport.icon, this.run.balls, s.x, s.y, this.state === 'run' || this.state === 'smash');
+    const active = this.state === 'run' || this.state === 'smash';
+    this.hud.setBalls(this.sport.icon, this.run.balls, s.x, s.y, active);
+    // low-balls warning: one more hit in the zone could be a knockout
+    this.hud.setDanger(this.state === 'smash' && this.koT === null && this.run.balls <= 2);
     this.renderer.render(this.scene);
   }
 }

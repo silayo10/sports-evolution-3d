@@ -1,3 +1,4 @@
+import { ICONS } from './icons';
 import type { TierConfig } from '../config/types';
 import type { UpgradeId } from '../meta/Upgrades';
 import { fmt } from './format';
@@ -107,9 +108,19 @@ export interface ResultsView {
   doubleOffer: boolean;
   /** Offer the `bonus_balls` ad as "+3 BALLS & RETRY" (0 = hidden). */
   bonusBalls: number;
+  /** World wallet after banking this run's coins (the coin pill counts up to it during the reveal). */
+  wallet: number;
+}
+
+/** Sounds the results reveal plays (Hud has no audio of its own). */
+export interface RevealSfx {
+  tick(): void;
+  coin(): void;
+  stamp(): void;
 }
 
 export interface ResultsHandlers {
+  sfx?: RevealSfx;
   onDouble(): void;
   onBonusRetry(): void;
   onRetry(): void;
@@ -117,7 +128,9 @@ export interface ResultsHandlers {
   onNext(): void;
 }
 
+
 const COIN = '<i class="coin"></i>';
+const TAB_ICON: Record<MenuTab, string> = { upgrades: ICONS.upgrade, worlds: ICONS.map, store: ICONS.shirt };
 const GEM = '<i class="gem"></i>';
 const FLY_POOL = 16;
 
@@ -137,6 +150,8 @@ export class Hud {
   private readonly overlay: HTMLElement;
   private readonly banner: HTMLElement;
   private readonly flashEl: HTMLElement;
+  private readonly danger: HTMLElement;
+  private dangerOn = false;
   private bannerTimer = 0;
   private readonly coins: HTMLElement;
   private readonly coinPill: HTMLElement;
@@ -158,6 +173,7 @@ export class Hud {
     this.root = root;
     root.innerHTML = `
       <div class="hud-flash" id="hud-flash"></div>
+      <div class="danger" id="danger"></div>
       <div class="hud-corner">
         <div class="coin-pill" id="coin-pill">${COIN}<span id="coins">0</span></div>
         <div class="coin-pill gem-pill" id="gem-pill">${GEM}<span id="gems">0</span></div>
@@ -198,6 +214,7 @@ export class Hud {
     this.overlay = q('overlay');
     this.banner = q('hud-banner');
     this.flashEl = q('hud-flash');
+    this.danger = q('danger');
     this.popupLayer = q('popups');
     this.coins = q('coins');
     this.coinPill = q('coin-pill');
@@ -229,9 +246,9 @@ export class Hud {
   }
 
   setSettings(sound: boolean, haptics: boolean): void {
-    this.soundBtn.textContent = sound ? '🔊' : '🔇';
+    this.soundBtn.innerHTML = sound ? ICONS.sound : ICONS.mute;
     this.soundBtn.classList.toggle('off', !sound);
-    this.hapticsBtn.textContent = '📳';
+    this.hapticsBtn.innerHTML = ICONS.vibrate;
     this.hapticsBtn.classList.toggle('off', !haptics);
   }
 
@@ -339,9 +356,52 @@ export class Hud {
   }
 
   /** Full-screen color flash: 'bad' (red) or 'tier' (white/gold). */
+  /** Low-balls warning: pulsing red vignette + red ball counter. */
+  setDanger(on: boolean): void {
+    if (this.dangerOn === on) return;
+    this.dangerOn = on;
+    this.danger.classList.toggle('on', on);
+    this.balls.classList.toggle('danger', on);
+  }
+
   flash(kind: 'bad' | 'tier'): void {
     this.flashEl.className = 'hud-flash';
     this.restartAnim(this.flashEl, kind);
+  }
+
+  /**
+   * Portal wipe: a swirl in the world's colors spins open from the centre until it fills the screen, flashes white,
+   * calls `onCovered` (swap what's underneath), then fades away.
+   */
+  portalWipe(colors: string[], onCovered: () => void): void {
+    const el = document.createElement('div');
+    el.className = 'portal-wipe';
+    const stops = [...colors, ...colors].map((c, i, a) => `${c} ${(i / a.length) * 100}% ${((i + 1) / a.length) * 100}%`).join(', ');
+    el.innerHTML = `<div class="pw-swirl" style="background: conic-gradient(${stops})"></div><div class="pw-white"></div>`;
+    this.root.appendChild(el);
+    setTimeout(() => {
+      onCovered();
+      el.classList.add('out');
+    }, 1000);
+    setTimeout(() => el.remove(), 1600);
+  }
+
+  /** Arrive somewhere new: white that fades away. */
+  fadeFromWhite(): void {
+    const el = document.createElement('div');
+    el.className = 'fade-white';
+    this.root.appendChild(el);
+    setTimeout(() => el.remove(), 900);
+  }
+
+  /** Boss intro name card: a dark band that slams in over the screen, then fades. */
+  showBossCard(world: number, name: string, seconds = 1.6): void {
+    const el = document.createElement('div');
+    el.className = 'boss-card';
+    el.innerHTML = `<div class="boss-card-band"><small>WORLD ${world} BOSS</small><b>${name.toUpperCase()}</b></div>`;
+    this.root.appendChild(el);
+    setTimeout(() => el.classList.add('out'), seconds * 1000);
+    setTimeout(() => el.remove(), seconds * 1000 + 450);
   }
 
   showBanner(title: string, sub: string, seconds = 1.6): void {
@@ -372,7 +432,7 @@ export class Hud {
         ? `<button class="claim">CLAIM ${GEM}${fmt(d.reward)}</button>`
         : `<span class="daily-reward">${GEM}${fmt(d.reward)}</span>`;
     const tabs = (['upgrades', 'worlds', 'store'] as MenuTab[])
-      .map((t) => `<button class="tab ${t === v.tab ? 'on' : ''}" data-tab="${t}">${t.toUpperCase()}</button>`).join('');
+      .map((t) => `<button class="tab ${t === v.tab ? 'on' : ''}" data-tab="${t}">${TAB_ICON[t]}${t.toUpperCase()}</button>`).join('');
     const record = v.cleared ? 'CLEARED ✓' : `BEST ${v.bestPct}%`;
     this.overlay.innerHTML = `
       <div class="title small">SPORTS<br/>EVOLUTION</div>
@@ -404,6 +464,9 @@ export class Hud {
     // UI presses must not reach DragInput (which would start the run)
     this.overlay.querySelectorAll('.panel-ui').forEach((el) => el.addEventListener('pointerdown', (e) => e.stopPropagation()));
     on('[data-tab]', (el) => h.onTab(el.dataset.tab as MenuTab));
+    const body = this.overlay.querySelector<HTMLElement>('.tab-body');
+    const sel = this.overlay.querySelector<HTMLElement>('.map-node.on');
+    if (body && sel) body.scrollTop = sel.offsetTop - body.clientHeight / 2;
     on('button.buy[data-id]', (el) => h.onBuy(el.dataset.id as UpgradeId));
     on('[data-world]', (el) => h.onWorld(el.dataset.world!));
     on('[data-cosmetic]', (el) => h.onCosmetic(el.dataset.kind as 'skins' | 'trails' | 'jerseys', el.dataset.cosmetic!));
@@ -416,15 +479,40 @@ export class Hud {
     on('#bonus-menu', () => h.onBonus());
   }
 
+  /**
+   * World map: a winding trail of world nodes, World 1 at the bottom climbing upward. Cleared nodes are gold with a
+   * check, the selected one pulses with a pin, locked ones are grey with a padlock; the trail is gold up to the
+   * furthest unlocked world.
+   */
+  private worldMap(worlds: WorldCard[]): string {
+    const STEP = 86;
+    const xs = [26, 54, 78, 54];
+    const n = worlds.length;
+    const h = n * STEP + 30;
+    const pos = worlds.map((_, i) => ({ x: xs[i % xs.length], y: h - 50 - i * STEP }));
+    const frontier = worlds.reduce((k, w, i) => (w.locked ? k : i), 0);
+    const seg = (from: number, to: number, cls: string) => {
+      if (to <= from) return '';
+      const pts = pos.slice(from, to + 1).map((p) => `${p.x},${p.y}`).join(' ');
+      return `<polyline class="${cls}" points="${pts}" />`;
+    };
+    const path = `<svg class="map-path" viewBox="0 0 100 ${h}" preserveAspectRatio="none" style="height:${h}px">
+      ${seg(frontier, n - 1, 'trail-locked')}${seg(0, frontier, 'trail-open')}</svg>`;
+    const nodes = worlds.map((w, i) => {
+      const p = pos[i];
+      const status = w.locked ? `${ICONS.lock}<span>${w.lockHint}</span>`
+        : w.cleared ? `${ICONS.check}<span>CLEARED</span>` : `<span>BEST ${w.bestPct}%</span>`;
+      return `<button class="map-node ${w.selected ? 'on' : ''} ${w.locked ? 'locked' : ''} ${w.cleared ? 'cleared' : ''}"
+        data-world="${w.id}" ${w.locked ? 'disabled' : ''} style="left:${p.x}%;top:${p.y}px">
+        ${w.selected ? '<i class="map-pin"></i>' : ''}
+        <span class="map-disc"><b>${w.icon}</b><em>${w.number}</em></span>
+        <span class="map-name">${w.name}</span><span class="map-status">${status}</span></button>`;
+    }).join('');
+    return `<div class="world-map" style="height:${h}px">${path}${nodes}</div>`;
+  }
+
   private tabBody(v: MenuView): string {
-    if (v.tab === 'worlds') {
-      return `<div class="sport-grid">${v.worlds.map((w) => `
-        <button class="sport-card ${w.selected ? 'on' : ''} ${w.locked ? 'locked' : ''} ${w.cleared ? 'cleared' : ''}"
-          data-world="${w.id}" ${w.locked ? 'disabled' : ''}>
-          <span class="sport-num">${w.number}</span>
-          <span class="sport-icon">${w.locked ? '🔒' : w.icon}</span><span class="sport-name">${w.name}</span>
-          <span class="sport-lv">${w.locked ? w.lockHint : w.cleared ? 'CLEARED ✓' : `BEST ${w.bestPct}%`}</span></button>`).join('')}</div>`;
-    }
+    if (v.tab === 'worlds') return this.worldMap(v.worlds);
     if (v.tab === 'store') {
       const grid = (kind: 'skins' | 'trails' | 'jerseys', items: CosmeticCard[]) => `<div class="cos-grid">${items.map((c) => {
         const label = c.state === 'equipped' ? 'EQUIPPED'
@@ -461,33 +549,37 @@ export class Hud {
     const sub = r.cleared
       ? (r.nextWorldName ? `${r.nextWorldName.toUpperCase()} UNLOCKED` : 'ALL WORLDS CLEARED')
       : `WORLD ${r.world} · ${r.sportName.toUpperCase()}`;
+    const pct = r.cleared ? 100 : r.depthPct;
     this.overlay.innerHTML = `
-      <div class="title">${title}</div>
-      <div class="world">${sub}</div>
-      <div class="depth-meter">
-        <div class="depth-pct">${r.cleared ? 100 : r.depthPct}<small>%</small></div>
-        <div class="depth-bar"><div style="width:${r.cleared ? 100 : r.depthPct}%"></div>
+      <div class="title rv stamp" style="--d:0s">${title}</div>
+      <div class="world rv" style="--d:.15s">${sub}</div>
+      <div class="depth-meter rv" style="--d:.25s">
+        <div class="depth-pct"><span id="r-pct">0</span><small>%</small></div>
+        <div class="depth-bar"><div id="r-bar" style="width:0%"></div>
           ${r.prevBestPct > 0 ? `<i style="left:${r.prevBestPct}%"></i>` : ''}</div>
         <div class="depth-cap">${r.cleared ? 'BOSS KNOCKED OUT' : `SMASH ZONE COMPLETE · BEST ${Math.max(r.depthPct, r.prevBestPct)}%`}</div>
       </div>
       <div class="breakdown">
-        <div><span>Blocks smashed</span><b>${r.blocks}</b></div>
-        <div><span>Tier · balls</span><b>${r.tier + 1} · ×${r.balls}</b></div>
-        <div><span>Gems</span><b>${GEM}${fmt(r.gems)}</b></div>
-        <div class="total"><span>COINS</span><b id="r-total">${COIN}${fmt(r.coins)}</b></div>
+        <div class="rv" style="--d:1.0s"><span>Blocks smashed</span><b>${r.blocks}</b></div>
+        <div class="rv" style="--d:1.1s"><span>Tier · balls</span><b>${r.tier + 1} · ×${r.balls}</b></div>
+        <div class="rv" style="--d:1.2s"><span>Gems</span><b>${GEM}${fmt(r.gems)}</b></div>
+        <div class="total rv" style="--d:1.3s"><span>COINS</span><b id="r-total">${COIN}0</b></div>
       </div>
-      ${r.doubleOffer ? `<button class="double-btn" id="double-btn"><span class="ad-play">▶</span> 2× COINS</button>` : ''}
-      <div class="result-extra">${r.daily ? `<div class="r-daily">${r.daily}</div>` : ''}
-        ${r.unlocks.map((u) => `<div class="r-unlock">NEW! ${u}</div>`).join('')}</div>
-      ${r.bonusBalls && !r.cleared ? `<button class="bonus-btn" id="bonus-retry"><span class="ad-play">▶</span> +${r.bonusBalls} BALLS & RETRY</button>` : ''}
-      <div class="result-actions">
-        <button class="act act-upgrade" id="act-upgrade">UPGRADE</button>
-        ${r.cleared && r.nextWorldName
-          ? `<button class="act act-main" id="act-next">NEXT WORLD ▶</button>`
-          : `<button class="act act-main" id="act-retry">RETRY ↻</button>`}
+      <div class="late">
+        ${r.doubleOffer ? `<button class="double-btn" id="double-btn"><span class="ad-play">▶</span> 2× COINS</button>` : ''}
+        ${r.bonusBalls && !r.cleared ? `<button class="bonus-btn" id="bonus-retry"><span class="ad-play">▶</span> +${r.bonusBalls} BALLS & RETRY</button>` : ''}
+        <div class="result-extra">${r.daily ? `<div class="r-daily">${r.daily}</div>` : ''}
+          ${r.unlocks.map((u) => `<div class="r-unlock">NEW! ${u}</div>`).join('')}</div>
+        <div class="result-actions">
+          <button class="act act-upgrade" id="act-upgrade">UPGRADE</button>
+          ${r.cleared && r.nextWorldName
+            ? `<button class="act act-main" id="act-next">NEXT WORLD ▶</button>`
+            : `<button class="act act-main" id="act-retry">RETRY ↻</button>`}
+        </div>
       </div>`;
-    this.overlay.className = `overlay visible results ${r.cleared || newBest ? 'win' : 'lose'}`;
+    this.overlay.className = `overlay visible results revealing ${r.cleared || newBest ? 'win' : 'lose'}`;
     this.root.classList.add('in-menu');
+    this.reveal(r, pct, h.sfx);
     const bind = (id: string, fn: () => void) => {
       const el = this.overlay.querySelector<HTMLButtonElement>(`#${id}`);
       if (!el) return;
@@ -502,6 +594,62 @@ export class Hud {
   }
 
   /** After the 2× coins ad pays out. */
+  private revealToken = 0;
+
+  /**
+   * Results reveal: the title stamps in, depth counts up with ticks while the bar fills, rows slide in, the coin
+   * total counts up while coins fly into the wallet pill, then the buttons arrive (no accidental skip taps).
+   */
+  private reveal(r: ResultsView, pct: number, sfx?: RevealSfx): void {
+    const token = ++this.revealToken;
+    const pctEl = this.overlay.querySelector<HTMLElement>('#r-pct');
+    const bar = this.overlay.querySelector<HTMLElement>('#r-bar');
+    const total = this.overlay.querySelector<HTMLElement>('#r-total');
+    const startWallet = Math.max(0, r.wallet - r.coins);
+    this.setCoins(startWallet);
+    if (r.cleared || r.depthPct > r.prevBestPct) setTimeout(() => token === this.revealToken && sfx?.stamp(), 120);
+    const count = (from: number, to: number, ms: number, delay: number, draw: (v: number) => void, tick?: () => void) => {
+      const t0 = performance.now() + delay;
+      let last = -1;
+      const step = (now: number) => {
+        if (token !== this.revealToken) return;
+        const k = Math.max(0, Math.min(1, (now - t0) / ms));
+        const e = 1 - Math.pow(1 - k, 3);
+        const v = from + (to - from) * e;
+        draw(v);
+        const q = Math.floor(e * 12);
+        if (k > 0 && q !== last) { last = q; tick?.(); }
+        if (k < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    };
+    count(0, pct, 750, 350, (v) => {
+      if (pctEl) pctEl.textContent = String(Math.round(v));
+      if (bar) bar.style.width = `${v}%`;
+    }, () => sfx?.tick());
+    count(0, r.coins, 800, 1350, (v) => {
+      if (total) total.innerHTML = `${COIN}${fmt(Math.round(v))}`;
+      this.setCoins(startWallet + Math.round(v));
+    });
+    if (r.coins > 0) {
+      setTimeout(() => {
+        if (token !== this.revealToken || !total) return;
+        const a = total.getBoundingClientRect();
+        const o = this.root.getBoundingClientRect();
+        for (let i = 0; i < 4; i++) {
+          setTimeout(() => {
+            if (token !== this.revealToken) return;
+            this.flyCoins(a.left - o.left + 20, a.top - o.top, 2);
+            sfx?.coin();
+          }, i * 160);
+        }
+      }, 1400);
+    }
+    setTimeout(() => {
+      if (token === this.revealToken) this.overlay.classList.remove('revealing');
+    }, 2100);
+  }
+
   markDoubled(total: number): void {
     const t = this.overlay.querySelector('#r-total');
     if (t) t.innerHTML = `${COIN}${fmt(total)} <em>×2</em>`;

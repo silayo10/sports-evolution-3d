@@ -14,6 +14,12 @@ export class CameraRig {
   private readonly chaseLook = new THREE.Vector3();
   private readonly showPos = new THREE.Vector3();
   private readonly showLook = new THREE.Vector3();
+  /** Cinematic focus (boss intro): swing to look at `focusAt` from `focusFrom`. */
+  private focus = 0;
+  private focusTarget = 0;
+  private readonly focusFrom = new THREE.Vector3();
+  private readonly focusAt = new THREE.Vector3();
+  private readonly tmpLook = new THREE.Vector3();
 
   constructor(private readonly camera: THREE.PerspectiveCamera) {}
 
@@ -32,7 +38,17 @@ export class CameraRig {
     this.showTarget = on ? 1 : 0;
   }
 
+  /** Cinematic shot: camera at `from` looking at `at` (null = back to the chase camera). */
+  setFocus(from: THREE.Vector3 | null, at?: THREE.Vector3): void {
+    this.focusTarget = from ? 1 : 0;
+    if (from && at) {
+      this.focusFrom.copy(from);
+      this.focusAt.copy(at);
+    }
+  }
+
   update(dt: number, target: THREE.Vector3): void {
+    this.focus += (this.focusTarget - this.focus) * Math.min(1, dt * 5);
     this.zoom += (this.zoomTarget - this.zoom) * Math.min(1, dt * 2);
     this.show += (this.showTarget - this.show) * Math.min(1, dt * 4);
     // Follow only part of the player's lateral motion so the track stays framed.
@@ -48,7 +64,13 @@ export class CameraRig {
     this.showLook.set(target.x + 0.15, target.y + 0.2, target.z);
     const k = this.show * this.show * (3 - 2 * this.show);
     this.camera.position.lerpVectors(this.chasePos, this.showPos, k);
-    this.camera.lookAt(this.chaseLook.lerp(this.showLook, k));
+    this.tmpLook.copy(this.chaseLook).lerp(this.showLook, k);
+    if (this.focus > 0.001) {
+      const f = this.focus * this.focus * (3 - 2 * this.focus);
+      this.camera.position.lerp(this.focusFrom, f);
+      this.tmpLook.lerp(this.focusAt, f);
+    }
+    this.camera.lookAt(this.tmpLook);
     if (this.shake > 0) {
       const s = this.shake * this.shake * 0.35;
       this.camera.position.x += (Math.random() * 2 - 1) * s;

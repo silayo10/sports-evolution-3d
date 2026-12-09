@@ -4,7 +4,7 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import type { ArenaTheme, SportConfig, ThrowStyle } from '../config/types';
 import type { ResolvedJersey } from '../config/jerseys';
 import type { CharacterAssets } from '../render/CharacterAssets';
-import { ToonMaterials } from '../render/ToonMaterials';
+import { ToonMaterials, withRim } from '../render/ToonMaterials';
 import { addOutline, outlineExtrudeMaterial } from '../render/Outline';
 import { buildModel } from '../render/ModelBuilder';
 import {
@@ -295,7 +295,7 @@ export class RiggedVisual implements AthleteVisual {
   }
 
   private toon(src: THREE.MeshStandardMaterial): THREE.MeshToonMaterial {
-    const m = ToonMaterials.get('#ffffff').clone();
+    const m = withRim(ToonMaterials.get('#ffffff').clone());
     m.map = src.map ?? null;
     if (!src.map && src.color) m.color.copy(src.color);
     this.disposables.push(m);

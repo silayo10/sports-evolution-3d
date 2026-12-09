@@ -23,7 +23,7 @@ describe('audio', () => {
     expect(() => {
       a.unlock();
       a.shoot('crack', 4); a.gate(true); a.gate(false); a.tierUp(); a.tick(); a.crit(); a.shatter();
-      a.coin(); a.oof(); a.whistle(); a.roar(); a.bossHit(); a.buzzer(); a.portal(); a.knockout(); a.buy(); a.click();
+      a.setMusic(3, 'boss'); a.coin(); a.oof(); a.whistle(); a.roar(); a.bossHit(); a.buzzer(); a.portal(); a.knockout(); a.buy(); a.click();
       a.setEngine(1); a.setCrowd(1); a.setEnabled(false);
     }).not.toThrow();
     expect(a.unlocked).toBe(false);
@@ -103,10 +103,12 @@ describe('mock ads', () => {
 
 describe('settings in save', () => {
   it('default on, persist off, sanitize junk', () => {
-    expect(freshSave().settings).toEqual({ sound: true, haptics: true });
+    expect(freshSave().settings).toEqual({ sound: true, haptics: true, gfx: 2 });
     const m = new Map<string, string>();
     const st = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
-    st.setItem(SAVE_KEY, JSON.stringify({ ...freshSave(), settings: { sound: false, haptics: 'yes' } }));
-    expect(loadSave(st).settings).toEqual({ sound: false, haptics: true });
+    st.setItem(SAVE_KEY, JSON.stringify({ ...freshSave(), settings: { sound: false, haptics: 'yes', gfx: 9 } }));
+    expect(loadSave(st).settings).toEqual({ sound: false, haptics: true, gfx: 2 });
+    st.setItem(SAVE_KEY, JSON.stringify({ ...freshSave(), settings: { sound: true, haptics: true, gfx: 1 } }));
+    expect(loadSave(st).settings.gfx).toBe(1);
   });
 });
