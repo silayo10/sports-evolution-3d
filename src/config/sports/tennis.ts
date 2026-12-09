@@ -1,4 +1,5 @@
 import { KITS } from '../kits';
+import { SCENERY } from '../scenery';
 import type { ModelPart, SportConfig } from '../types';
 import { C, HP, box, capsule, capsuleZ, cone, cyberCannon, cyl, glow, makeTiers, ring, ringSide, sphere } from './parts';
 
@@ -21,6 +22,7 @@ export const tennis: SportConfig = {
   icon: '🎾',
   sound: 'pock',
   kit: KITS['tennis'],
+  scenery: SCENERY['tennis'],
   surface: 'clay',
   arena: {
     turf: '#d2693c', turfAlt: '#c45f34', lines: '#ffffff', walls: '#1b5e3c',

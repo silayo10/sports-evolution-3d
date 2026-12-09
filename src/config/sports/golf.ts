@@ -1,4 +1,5 @@
 import { KITS } from '../kits';
+import { SCENERY } from '../scenery';
 import type { ModelPart, SportConfig } from '../types';
 import { C, HP, box, cone, cyberCannon, cyl, cylZ, glow, makeTiers, ring, sphere } from './parts';
 
@@ -19,6 +20,7 @@ export const golf: SportConfig = {
   icon: '⛳',
   sound: 'pock',
   kit: KITS['golf'],
+  scenery: SCENERY['golf'],
   surface: 'grass',
   arena: {
     turf: '#7cc95a', turfAlt: '#6dbb4c', lines: '#f6f1d1', walls: '#2f6b2a',

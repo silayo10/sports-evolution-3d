@@ -55,7 +55,8 @@ src/
                      CanvasLabel.ts (outlined text on a plane: HP counters, zone + flag labels),
                      InstancedModel.ts (many copies of a ModelSpec, 2 draw calls/part), CameraRig.ts (follow, zoom, shake)
   input/             DragInput.ts (pointer events → lateral target; pure dragToLateral())
-  world/             Track.ts (recycled stadium chunks), Arena.ts (sky, fog, lights), FinishLine.ts (zone line),
+  world/             Track.ts (recycled raised track strip, TRACK_RISE), Scenery.ts (per-sport sky dome, ground, water,
+                     instanced edge segments + props, follows the player), Arena.ts (sky, fog, lights), FinishLine.ts (zone line),
                      Portal.ts (swirl-shader portal), BestFlag.ts (record marker)
   entities/          Player.ts (movement, launcher swap/recoil, squash; body = AthleteVisual), AthleteVisual.ts
                      (RiggedVisual: toon CC0 athlete, hair rebind, uniform, gear on bones, AnimationMixer; ProceduralVisual
@@ -76,7 +77,7 @@ src/
   config/            types.ts (schema), sportsConfig.ts (registry of 11), validate.ts, sports/<id>.ts (one per sport),
                      sports/parts.ts (model builders + makeTiers stat curve), kits.ts (per-sport athlete: body, build,
                      hair, skin, uniform cut, gear, throw style), jerseys.ts (jersey catalog + resolveJersey),
-                     cosmetics.ts (ball skins + trail data),
+                     cosmetics.ts (ball skins + trail data), scenery.ts (low-poly prop/edge library + SCENERY per sport),
                      worlds.ts (boardFor(world): seeded runway gates, warm-up blocks, 30 zone rows), random.ts
   ui/                Hud.ts (coins, gems, world, progress + best marker, shot clock, gauge, tier card, balls badge, boss
                      bar, banner, flash, extra-time offer, tabbed menu: Upgrades / Worlds / Skins + daily card,
@@ -101,6 +102,10 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
 - **Data-driven:** gameplay code must never mention a sport by name. All per-sport content (colors, tiers, models,
   stats, obstacles, boss) comes from `SportConfig`. If a system needs a new knob, add it to `config/types.ts`,
   then to `validate.ts`, then to every sport file.
+- **Scenery** (`SportConfig.scenery`): ground/patch/sky/bed colors, an edge segment (authored lengthwise along Z,
+  outward = +X, mirrored for the left side), ≥ 3 prop kinds placed by seed every `every` m between `xMin`–`xMax`
+  (props face the track unless `yaw`), optional water. All instanced; scenery specs use `lowPoly: true` (fewer
+  segments, faceted). Budget: ≤ ~160k triangles / ~400 draw calls per world.
 - HUD is DOM (crisp text at any DPR), placed inside `#frame` so it stays within the 9:16 area.
 
 ## Cel-shading rules (visual style)
@@ -278,15 +283,17 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [x] 11 sport kits (body, build, hair, skin, cut, gear, throw style) — not reskins
 - [x] Jersey store: 12 jerseys (team home/away, gem buys, achievement unlocks), try-on showcase camera, loading screen
 
-### Phase 8 — Themed world scenery
-- [ ] `SportConfig.scenery` + `world/Scenery.ts`: themed track edges, instanced props, backdrops per sport; remove the
-      cube crowd/stands from `Track.ts`
+### Phase 8 — Themed world scenery ✅
+- [x] `SportConfig.scenery` (validated) + `world/Scenery.ts`: gradient sky dome, ground + patches, water (beach)
+- [x] Raised track strip with themed edges (rails, warning track, chain-link, fringe, ad boards, hedges, snowbanks…)
+- [x] 27 instanced low-poly props, seeded per world (goalposts, floodlights, city blocks, pines, palms, umbrellas…)
+- [x] Cube crowd/stands removed; `lowPoly` ModelSpec flag cut scenery triangles 2–4× (all worlds ≤ ~155k tris)
 
 ### Phase 9 — Premium polish
 - [ ] Self-hosted display font, UI restyle (icons, tickers, results reveal, world map), shadows + rim light + bloom with an
       auto quality setting, portal transition, perf pass on a real phone
 
-**Next up:** Phase 8 (themed scenery). Also still open: real ad adapter behind `createAdService()`; native projects on a Mac.
+**Next up:** Phase 9 (premium polish). Also still open: real ad adapter behind `createAdService()`; native projects on a Mac.
 
 ### Known notes
 - `npm audit` flags `tar` via `@capacitor/cli` (dev-only tooling, not shipped in the game bundle).

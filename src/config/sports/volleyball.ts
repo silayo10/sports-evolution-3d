@@ -1,4 +1,5 @@
 import { KITS } from '../kits';
+import { SCENERY } from '../scenery';
 import type { ModelPart, ModelSpec, SportConfig } from '../types';
 import { C, HP, box, capsule, cyberCannon, cyl, glow, makeTiers, ring, ringFlat, ringSide, sphere } from './parts';
 
@@ -23,6 +24,7 @@ export const volleyball: SportConfig = {
   icon: '🏐',
   sound: 'bounce',
   kit: KITS['volleyball'],
+  scenery: SCENERY['volleyball'],
   surface: 'sand',
   arena: {
     turf: '#f2d16b', turfAlt: '#e8c55a', lines: '#1d4ed8', walls: '#0077b6',

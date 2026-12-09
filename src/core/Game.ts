@@ -6,6 +6,7 @@ import { CameraRig } from '../render/CameraRig';
 import { DragInput } from '../input/DragInput';
 import { Track, TRACK_HALF_WIDTH } from '../world/Track';
 import { Arena } from '../world/Arena';
+import { Scenery } from '../world/Scenery';
 import { FinishLine } from '../world/FinishLine';
 import { Portal } from '../world/Portal';
 import { BestFlag } from '../world/BestFlag';
@@ -87,6 +88,7 @@ export class Game {
   private sport: SportConfig;
   private track!: Track;
   private arena!: Arena;
+  private scenery: Scenery | null = null;
   private player!: Player;
   private pool!: ProjectilePool;
   private fire!: FireSystem;
@@ -197,8 +199,10 @@ export class Game {
       this.scene.remove(this.player.root);
       this.player.dispose();
     }
+    this.scenery?.dispose();
     this.arena = new Arena(this.scene, sport.arena);
-    this.track = new Track(sport.arena);
+    this.scenery = new Scenery(this.scene, sport.scenery, sport.arena.sky, this.sports.indexOf(sport), PORTAL_AT);
+    this.track = new Track(sport.arena, sport.scenery.bed);
     this.scene.add(this.track.group);
     const jersey = resolveJersey(equippedJersey(this.save), sport);
     this.player = new Player(sport.arena, this.characters ? new RiggedVisual(this.characters, sport, jersey) : undefined);
@@ -994,6 +998,7 @@ export class Game {
     this.portal?.update(dt);
     this.particles.update(dt);
     this.track.update(this.player.position.z);
+    this.scenery?.update(this.player.position.z);
     this.arena.update(this.player.position.z);
     const d = this.distance;
     const best = worldProgress(this.save, this.sport.id).bestDepth;

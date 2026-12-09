@@ -20,6 +20,22 @@ export function validateSport(s: SportConfig): string[] {
   const errors: string[] = [];
   if (!s.id || !s.name || !s.icon) errors.push('missing id/name/icon');
   if (!HIT_SOUNDS.includes(s.sound)) errors.push(`bad sound ${s.sound}`);
+  const sc = s.scenery;
+  if (!sc) errors.push('missing scenery');
+  else {
+    for (const c of [sc.ground, sc.patch, sc.skyTop, sc.bed, ...(sc.water ? [sc.water.color] : [])]) {
+      if (!HEX.test(c)) errors.push(`scenery: bad color ${c}`);
+    }
+    if (!(sc.edge.spacing > 0.5)) errors.push('scenery: edge spacing too small');
+    if (sc.edge.x < 4) errors.push('scenery: edge inside the track');
+    checkModel(sc.edge.segment, 'scenery.edge', errors);
+    if (sc.props.length < 3) errors.push('scenery: needs at least 3 prop kinds');
+    sc.props.forEach((p, i) => {
+      if (!(p.every >= 2)) errors.push(`scenery.props[${i}]: every must be ≥ 2 m`);
+      if (!(p.xMin >= 5 && p.xMax >= p.xMin)) errors.push(`scenery.props[${i}]: x range must clear the track (≥ 5)`);
+      checkModel(p.model, `scenery.props[${i}]`, errors);
+    });
+  }
   const k = s.kit;
   if (!k) errors.push('missing kit');
   else {

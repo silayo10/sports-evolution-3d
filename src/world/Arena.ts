@@ -8,7 +8,7 @@ export class Arena {
 
   constructor(scene: THREE.Scene, theme: ArenaTheme) {
     scene.background = new THREE.Color(theme.sky);
-    scene.fog = new THREE.Fog(theme.sky, 45, 120);
+    scene.fog = new THREE.Fog(theme.sky, 60, 175);
     this.hemi = new THREE.HemisphereLight(theme.sky, theme.turf, 1.3);
     scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xffffff, 2.2);
