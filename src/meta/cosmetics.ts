@@ -30,8 +30,8 @@ export function buyOrEquip(save: SaveState, kind: CosmeticKind, id: string): boo
   const item = list(kind).find((x) => x.id === id);
   if (!item) return false;
   if (!isUnlockedItem(save, kind, item)) {
-    if (item.unlock.kind !== 'coins' || save.coins < item.unlock.cost) return false;
-    save.coins -= item.unlock.cost;
+    if (item.unlock.kind !== 'gems' || save.gems < item.unlock.cost) return false;
+    save.gems -= item.unlock.cost;
     save[kind].owned.push(id);
   }
   save[kind].equipped = id;

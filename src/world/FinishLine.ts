@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import { ToonMaterials } from '../render/ToonMaterials';
 import { addOutline } from '../render/Outline';
 import { TRACK_HALF_WIDTH } from './Track';
+import { CanvasLabel } from '../render/CanvasLabel';
 
 /** Checkered arch + floor stripe at the end of the level. */
 export class FinishLine {
   readonly root = new THREE.Group();
 
-  constructor(z: number, accent: string) {
+  constructor(z: number, accent: string, title?: string) {
     const c = document.createElement('canvas');
     c.width = 256;
     c.height = 32;
@@ -36,6 +37,12 @@ export class FinishLine {
       post.position.set(s * (TRACK_HALF_WIDTH + 0.3), 2.3, 0);
       addOutline(post, 0.05);
       this.root.add(post);
+    }
+    if (title) {
+      const label = new CanvasLabel(7, 1.1, { px: 64 });
+      label.set(title);
+      label.mesh.position.set(0, 5.25, 0.12);
+      this.root.add(label.mesh);
     }
     this.root.position.z = z;
   }

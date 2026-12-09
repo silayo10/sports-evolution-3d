@@ -1,5 +1,5 @@
 import type * as THREE from 'three';
-import type { LevelDef } from '../config/levels';
+import type { GateRowDef } from '../config/worlds';
 import { Gate } from '../entities/Gate';
 import type { Projectile, ProjectilePool } from '../entities/Projectile';
 
@@ -26,9 +26,9 @@ export class GateSystem {
     private readonly hooks: GateHooks,
   ) {}
 
-  load(level: LevelDef): void {
+  load(gateRows: GateRowDef[]): void {
     this.clear();
-    this.rows = level.rows.map((r) => {
+    this.rows = gateRows.map((r) => {
       const gates = r.gates.map((g) => new Gate(g, -r.at));
       for (const g of gates) this.scene.add(g.root);
       return { z: -r.at, gates, passed: false };

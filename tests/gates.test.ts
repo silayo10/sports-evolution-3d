@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyCount, effectiveFireRate, gateLabel, isGood, toneOf, MAX_COUNT, MAX_FIRE_RATE } from '../src/systems/gateMath';
 import { tierForXp, tierProgress, xpToNextTier, TIER_XP, MAX_TIER } from '../src/systems/evolution';
-import { levelFor } from '../src/config/levels';
 
 describe('gate math', () => {
   it('adds, subtracts, multiplies, divides', () => {
@@ -13,7 +12,7 @@ describe('gate math', () => {
   it('never drops below 1 or above the cap', () => {
     expect(applyCount(2, 'add', -10)).toBe(1);
     expect(applyCount(1, 'div', 2)).toBe(1);
-    expect(applyCount(600, 'mul', 3)).toBe(MAX_COUNT);
+    expect(applyCount(50, 'mul', 3)).toBe(MAX_COUNT);
   });
   it('non-count gates leave the count alone', () => {
     expect(applyCount(5, 'rate', 2)).toBe(5);
@@ -26,10 +25,19 @@ describe('gate math', () => {
     expect(toneOf('rate', 2)).toBe('rate');
     expect(toneOf('rate', -1)).toBe('bad');
   });
+  it('power gates boost damage and grow in 5% steps', async () => {
+    const { stepSize, maxGateValue: cap } = await import('../src/systems/gateMath');
+    expect(isGood('power', 25)).toBe(true);
+    expect(toneOf('power', -10)).toBe('bad');
+    expect(gateLabel('power', 50)).toEqual({ main: '+50%', sub: 'POWER' });
+    expect(stepSize('power')).toBe(5);
+    expect(cap('power', 25)).toBe(50);
+  });
   it('labels', () => {
     expect(gateLabel('add', -3).main).toBe('−3');
     expect(gateLabel('mul', 2).main).toBe('×2');
     expect(gateLabel('rate', 2)).toEqual({ main: '+2', sub: 'FIRE RATE' });
+    expect(gateLabel('add', 2)).toEqual({ main: '+2', sub: 'BALLS' });
   });
   it('clamps fire rate', () => {
     expect(effectiveFireRate(3, -10)).toBe(1);
@@ -52,21 +60,6 @@ describe('evolution', () => {
     const xp = 7;
     expect(tierForXp(xp + xpToNextTier(xp))).toBe(1);
     expect(xpToNextTier(9999)).toBe(0);
-  });
-});
-
-describe('levels', () => {
-  const LEVELS = [0, 1, 2, 5].map(levelFor);
-  it.each(LEVELS.map((l) => [l.id, l] as const))('%s rows are in order and inside the track', (_id, level) => {
-    let last = 0;
-    for (const row of level.rows) {
-      expect(row.at).toBeGreaterThan(last);
-      expect(row.at).toBeLessThan(level.length);
-      last = row.at;
-      const sides = row.gates.map((g) => g.side);
-      expect(new Set(sides).size).toBe(sides.length);
-      if (sides.includes('center')) expect(sides.length).toBe(1);
-    }
   });
 });
 

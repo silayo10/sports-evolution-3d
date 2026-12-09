@@ -3,7 +3,7 @@ import { ToonMaterials } from '../render/ToonMaterials';
 import { addOutline } from '../render/Outline';
 import { TRACK_HALF_WIDTH } from '../world/Track';
 import {
-  type GateDef, type GateOp, TONE_COLORS, gateLabel, hitsPerStep, maxGateValue, toneOf,
+  type GateDef, type GateOp, TONE_COLORS, gateLabel, hitsPerStep, maxGateValue, stepSize, toneOf,
 } from '../systems/gateMath';
 
 const HEIGHT = 2.7;
@@ -105,7 +105,7 @@ export class Gate {
     let changed = false;
     while (this.hitAccum >= per && this.value < this.maxValue) {
       this.hitAccum -= per;
-      this.value++;
+      this.value = Math.min(this.maxValue, this.value + stepSize(this.op));
       changed = true;
     }
     if (changed) this.redraw();

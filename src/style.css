@@ -315,3 +315,75 @@ body { display: flex; align-items: center; justify-content: center; }
   font: inherit; font-size: 11px; color: #aab; background: none; border: 2px solid #4a5568; border-radius: 8px;
   padding: 4px 10px; cursor: pointer;
 }
+
+/* ── Phase 6: gems, shot clock, offers, results, worlds ─ */
+.gem {
+  display: inline-block; width: 15px; height: 15px; vertical-align: -2px; margin-right: 4px;
+  background: linear-gradient(135deg, #e0fbff, #5ad8ff 45%, #2f6bff); border: 2px solid #111;
+  transform: rotate(45deg) scale(0.85); border-radius: 3px;
+}
+.gem.coin-fly { width: 18px; height: 18px; }
+.gem-pill { color: #bff4ff; }
+.hud-progress { position: relative; overflow: visible; }
+.hud-progress > div { border-radius: 3px; }
+.hud-progress > i {
+  position: absolute; top: -4px; width: 4px; height: 14px; margin-left: -2px; border-radius: 2px;
+  background: #ff477e; border: 1.5px solid #111; display: none;
+}
+.shot-clock {
+  position: absolute; left: 50%; top: calc(env(safe-area-inset-top) + 122px); transform: translateX(-50%);
+  display: none; flex-direction: column; align-items: center; padding: 3px 16px 4px; border-radius: 14px;
+  background: rgba(13, 20, 36, 0.85); border: 3px solid #111; box-shadow: 0 4px 0 #111;
+}
+.shot-clock.visible { display: flex; }
+.shot-clock span { font-size: 9px; letter-spacing: 2px; color: #ffd23f; }
+.shot-clock b { font-size: 34px; line-height: 1; font-variant-numeric: tabular-nums; -webkit-text-stroke: 1px #111; }
+.shot-clock.warn { background: rgba(160, 20, 20, 0.92); animation: clock-pulse 0.5s ease-in-out infinite alternate; }
+@keyframes clock-pulse { from { transform: translateX(-50%) scale(1); } to { transform: translateX(-50%) scale(1.08); } }
+.in-menu .shot-clock { display: none; }
+
+.offer { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+  background: rgba(5, 8, 16, 0.55); pointer-events: auto; z-index: 10; }
+.offer.visible { display: flex; }
+.offer-card {
+  width: 78%; padding: 16px; border-radius: 18px; background: #1b2a4a; border: 3px solid #111; box-shadow: 0 6px 0 #111;
+  display: flex; flex-direction: column; align-items: center; gap: 10px; animation: pop-in 0.25s ease-out;
+}
+.offer-title { font-size: 34px; color: #ff5a5a; -webkit-text-stroke: 2px #111; paint-order: stroke fill; }
+.offer-sub { font-size: 14px; color: #bff4ff; }
+.offer-watch {
+  font: inherit; font-weight: 900; font-size: 22px; color: #fff; width: 100%; padding: 10px; border-radius: 14px;
+  border: 3px solid #111; background: linear-gradient(#c77dff, #7b2cbf); box-shadow: 0 4px 0 #111; cursor: pointer;
+  animation: pulse 0.7s ease-in-out infinite alternate;
+}
+.offer-no { font: inherit; font-weight: 900; font-size: 12px; color: #aab; background: none; border: none; cursor: pointer; }
+@keyframes pop-in { from { transform: scale(0.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+.depth-meter { width: 80%; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.depth-pct { font-size: 64px; line-height: 0.9; -webkit-text-stroke: 3px #111; paint-order: stroke fill; text-shadow: 0 5px 0 #111; }
+.depth-pct small { font-size: 30px; }
+.depth-bar { position: relative; width: 100%; height: 14px; border-radius: 8px; border: 3px solid #111; background: rgba(13, 20, 36, 0.8); }
+.depth-bar > div { height: 100%; border-radius: 5px; background: linear-gradient(90deg, #2fd46b, #ffd23f, #ff8a1f); }
+.depth-bar > i { position: absolute; top: -6px; width: 4px; height: 20px; margin-left: -2px; background: #ff477e; border: 1.5px solid #111; }
+.depth-cap { font-size: 11px; color: #bff4ff; letter-spacing: 1px; }
+.result-actions { display: flex; gap: 10px; width: 84%; pointer-events: auto; }
+.act {
+  flex: 1; font: inherit; font-weight: 900; font-size: 18px; color: #fff; padding: 12px 6px; border-radius: 14px;
+  border: 3px solid #111; box-shadow: 0 4px 0 #111; cursor: pointer; touch-action: manipulation; -webkit-text-stroke: 0.5px #111;
+}
+.act:active { transform: translateY(2px); box-shadow: 0 2px 0 #111; }
+.act-upgrade { background: linear-gradient(#5ab8ff, #2f6bff); }
+.act-main { flex: 1.4; background: linear-gradient(#5ce07f, #26a84a); animation: pulse 0.8s ease-in-out infinite alternate; }
+.overlay.results { gap: 10px; }
+
+.sport-card { position: relative; }
+.sport-card .sport-num { position: absolute; left: 4px; top: 2px; font-size: 9px; color: #aab; }
+.sport-card.locked { opacity: 0.5; filter: grayscale(0.8); }
+.sport-card.cleared .sport-lv { color: #2fd46b; }
+.sport-card .sport-lv { white-space: nowrap; font-size: 8.5px; }
+.shop { grid-template-columns: 1fr 1fr 1fr; }
+.card-effect { font-size: 13px; }
+.buy { font-size: 12px; padding: 2px 4px; }
+
+/* gauge sits right of the coin/gem/world stack */
+.evo { width: 64%; align-self: flex-end; margin-right: 2%; }
