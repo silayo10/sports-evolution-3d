@@ -29,6 +29,9 @@ No physics engine. Athletes are rigged CC0 characters (Quaternius, see `public/m
 Debug handles: `window.__game` and `window.__upgradeCost(id, level)`, e.g. `__game.setTier(4, true)` (animated Tier 5),
 `__game.addXp(50)`, `__game.setBalls(30)`, `__game.time.scale = 2` (fast-forward), `__game.player.position.z = -175`
 (jump to the zone), `__game.save.coins = 1e6`.
+**Test mode:** open the game with `?test` (e.g. https://silayo10.github.io/sports-evolution-3d/?test); it is remembered on
+that device until `?test=0`. Every world becomes selectable WITHOUT changing saved progress, and the menu shows a TEST bar:
++coins (scaled to the world), +500 gems, CLEAR WORLD (marks the current world cleared in the save), RESET (wipes the save).
 Reset progress: `localStorage.removeItem('sports-evolution-3d:save')`. Test a level with a given save by writing that key
 before load (see `SaveState` in `src/meta/SaveData.ts`).
 
@@ -66,11 +69,11 @@ src/
                      Projectile.ts (instanced pool + trail history), Gate.ts, Boss.ts (portal guardian, exploding death)
   systems/           FireSystem.ts (hero multishot fan), GateSystem.ts (gate rows, runner + projectile crossings),
                      BlockField.ts (instanced breakable blocks, HP label pool, gems, AoE, runner stop),
-                     gateMath.ts (pure gate rules), evolution.ts (pure XP → tier), economy.ts (pure coin/gem rules +
+                     gateMath.ts (pure gate rules), volleyPattern.ts (pure multishot pile offsets), evolution.ts (pure XP → tier), economy.ts (pure coin/gem rules +
                      calibrated WORLD_COIN_TABLE), smashZone.ts (pure board geometry, HP curve, speeds, arrival times,
                      boss approach)
   sim/               progression.ts (deterministic progression model + coin-table calibration; dev tool + tests)
-  meta/              Upgrades.ts (pure costs/effects), SaveData.ts (v3 save: worlds unlocked in order, coins + gems,
+  meta/              testMode.ts (`?test` playtest switch), Upgrades.ts (pure costs/effects), SaveData.ts (v3 save: worlds unlocked in order, coins + gems,
                      cosmetics, stats, daily; migrates v1/v2 with an upgrade refund), cosmetics.ts (gems/achievements,
                      applySkin), daily.ts (seeded daily challenge, gem rewards)
   services/          AudioService.ts (Web Audio synth SFX + engine/crowd loops), HapticsService.ts (@capacitor/haptics
@@ -133,7 +136,9 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
   is already beside them. **Runway:** warm-up blocks stop the hero until shot down (a lesson, not a trap). **Smash Zone:**
   the hero never stops — reaching a live block head-on is a **crash** (`Game.advance(dt, speed, lethal)`), and standing
   between two lanes means both blocks must be broken. No timer anywhere.
-- **Throwing:** `FireSystem` throws `balls` per volley in a fan of up to `MAX_FAN` (7) — extra balls fold into damage.
+- **Throwing:** `FireSystem` throws `balls` per volley as a tight **pile** of up to `MAX_FAN` (7) — two columns ±0.3 m,
+  stacked upward 0.45 m apart (`volleyPattern.ts`), blooming only slightly in flight — so a volley stays in the hero's
+  lane; extra balls fold into damage. `mul` gate splits stack the copies upward too (`SPLIT_STACK`).
   Damage per ball = tier damage × power. Crits 10% (×2). Tier 5 has AoE splash (50%).
 - **Gates** (`gateMath.ts`): `add`/`mul`/`div` change **balls**, `power` ±%, `rate` ±shots/s, `xp`, `tech`. Shooting
   growable gates grows them up to `GROWTH_CAP` (red can flip blue); `mul` splits projectiles. The player normally arrives
@@ -151,6 +156,7 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
 ## Progression tuning (read before changing any balance number)
 - Difficulty: `BASE_ROW_HP` (World 1 opening difficulty) and `WORLD_HP_SCALE` (×8 per world, so each world opens around
   20–35% depth for a player who just beat the previous boss).
+- `BASE_ROW_HP` is 750 since volleys became a lane-tight pile (the sim's `laneFocus` is a flat 0.92 centring factor).
 - Zone model (sim + game): every row in the hero's path must be broken before they reach it. Damage starts when the last
   runway gate stops absorbing shots; `arrivalTime(from, d)` is the time budget to reach `rowContact(row)`.
 - Pacing: `WORLD_COIN_TABLE` in `systems/economy.ts`, **calibrated** by `calibrateCoinTable()` in `sim/progression.ts`
@@ -160,7 +166,7 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
   prints `JSON.stringify(calibrateCoinTable(11))`), paste the table, then `npm test` — `tests/progression.test.ts`
   checks every world's runs (±2/+3), opening depth (15–60%), a fresh player's first run (20–45%), and that always
   watching 2× coin ads cuts total runs to 40–70%.
-- Reference (sim, no ads): W1 ≈ 13 runs (depth 23 → 29 → 38 → 45 → 54 → 61 → 67 → 73 …), W2 ≈ 15 … W11 ≈ 32; with 2× ads
+- Reference (sim, no ads): W1 ≈ 12 runs (depth 23 → 32 → 42 → 51 → 61 → 67 → 73 → 79 …), W2 ≈ 14 … W11 ≈ 32; with 2× ads
   about half. (The Phase 6 browser-bot numbers were for the old shot-clock rules; not re-measured yet.)
 - Cosmetics: ball skins recolor projectile **part 0** (body) + outline-less, non-glowing decals; trails replace the tier
   trail. Unlock = free | gems | achievement (lifetime `save.stats`); achievement items are never sold.
@@ -317,6 +323,8 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
       `extra_time`; Shot Clock upgrade retired with a refund; zone speed 6, `WORLD_HP_SCALE` 8, coin table recalibrated
 - [x] Football quarterback throws the ball by hand (`kit.hold: 'ball'`) synced to the release frame; tiers renamed
 - [x] Basketball jump shot with an arc onto the target block; volleyball holds the ball up left-handed and strikes right
+- [x] Multishot flies as a lane-tight vertical pile (no sideways fan), splits stack upward; `BASE_ROW_HP` 750, recalibrated
+- [x] `?test` playtest mode: all worlds selectable, TEST bar (+coins, +gems, clear world, reset)
 
 **Next up:** Phase 9 (premium polish). Also still open: real ad adapter behind `createAdService()`; native projects on a Mac.
 

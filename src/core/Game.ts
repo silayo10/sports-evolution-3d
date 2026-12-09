@@ -34,7 +34,8 @@ import {
   UPGRADES, fireRateBonus, incomeMultiplier, powerMultiplier, startingBalls, upgradeCost,
   type UpgradeId,
 } from '../meta/Upgrades';
-import { isWorldUnlocked, loadSave, tryBuy, worldProgress, writeSave, type SaveState } from '../meta/SaveData';
+import { readTestMode } from '../meta/testMode';
+import { SAVE_KEY, isWorldUnlocked, loadSave, tryBuy, worldProgress, writeSave, type SaveState } from '../meta/SaveData';
 import { applySkin, buyOrEquip, equippedJersey, equippedSkin, equippedTrail, isUnlocked, unlockedIds, type CosmeticKind } from '../meta/cosmetics';
 import { dailyFor, progressAfterRun, todayKey, type DailyChallenge } from '../meta/daily';
 import { BALL_SKINS, TRAIL_SKINS, type Unlock } from '../config/cosmetics';
@@ -52,7 +53,9 @@ import { Time } from './Time';
 export type GameState = 'menu' | 'run' | 'smash' | 'portal' | 'results';
 
 const CRIT_CHANCE = 0.1;
-const SPLIT_SPREAD = 1.6;
+/** Multiplier-gate splits stack the copies on top of each other (m apart) and let them drift a little sideways (m/s). */
+const SPLIT_STACK = 0.45;
+const SPLIT_DRIFT = 0.25;
 const GOLD = '#ffd23f';
 const GEM_BLUE = '#5ad8ff';
 /** Slow demo fire on the menu so skins / trails can be previewed. */
@@ -136,6 +139,10 @@ export class Game {
   private doubled = false;
   private daily: DailyChallenge;
   private readonly tmp = new THREE.Vector3();
+  /** Playtest mode (`?test`): every world selectable, TEST bar in the menu. */
+  readonly testMode = readTestMode(
+    typeof location === 'undefined' ? '' : location.search, typeof localStorage === 'undefined' ? null : localStorage,
+  );
 
   /** Jersey being tried on in the store (null = wear the equipped one). */
   private previewJersey: string | null = null;
@@ -165,7 +172,7 @@ export class Game {
     this.daily = this.refreshDaily();
     const order = sports.map((s) => s.id);
     const saved = sports.find((s) => s.id === this.save.world);
-    this.sport = saved && isWorldUnlocked(this.save, order, saved.id) ? saved : sports[0];
+    this.sport = saved && this.worldOpen(saved.id, order) ? saved : sports[0];
     this.loadSport(this.sport);
     this.gates = new GateSystem(this.scene, {
       onPass: (g) => this.onGatePass(g),
@@ -285,11 +292,44 @@ export class Game {
 
   private selectWorld(id: string): void {
     const next = this.sports.find((s) => s.id === id);
-    if (this.state !== 'menu' || !next || next === this.sport || !isWorldUnlocked(this.save, this.order, id)) return;
+    if (this.state !== 'menu' || !next || next === this.sport || !this.worldOpen(id)) return;
     this.save.world = id;
     writeSave(this.save);
     this.loadSport(next);
     this.reset();
+  }
+
+  /** Unlocked by progress, or by test mode (which never touches the save's progress). */
+  private worldOpen(id: string, order = this.order): boolean {
+    return this.testMode || isWorldUnlocked(this.save, order, id);
+  }
+
+  /** TEST bar actions (test mode only). */
+  private testAction(action: 'coins' | 'gems' | 'clear' | 'reset'): void {
+    if (!this.testMode || this.state !== 'menu') return;
+    const save = this.save;
+    if (action === 'reset') {
+      if (!confirm('Reset ALL progress (coins, upgrades, worlds, cosmetics)?')) return;
+      localStorage.removeItem(SAVE_KEY);
+      location.reload();
+      return;
+    }
+    if (action === 'coins') save.coins += this.testCoins;
+    if (action === 'gems') save.gems += 500;
+    if (action === 'clear') {
+      const wp = worldProgress(save, this.sport.id);
+      save.worlds[this.sport.id] = { ...wp, cleared: true, bestDepth: 1 };
+      save.stats.worldsCleared = Object.values(save.worlds).filter((p) => p.cleared).length;
+    }
+    writeSave(save);
+    this.audio.buy();
+    this.buildWorld(); // best flag
+    this.showMenu();
+  }
+
+  /** Coins the TEST button adds: plenty for this world's upgrade prices. */
+  private get testCoins(): number {
+    return Math.max(1e6, bossCoins(this.worldIndex) * 25);
   }
 
   /** Today's challenge; resets saved progress when the date rolls over. */
@@ -404,7 +444,7 @@ export class Game {
           const p = worldProgress(save, s.id);
           return {
             id: s.id, name: s.name, icon: s.icon, number: i + 1, bestPct: Math.round(p.bestDepth * 100),
-            cleared: p.cleared, locked: !isWorldUnlocked(save, this.order, s.id), selected: s === this.sport,
+            cleared: p.cleared, locked: !this.worldOpen(s.id), selected: s === this.sport,
             lockHint: i > 0 ? `Beat ${this.sports[i - 1].name}` : '',
           };
         }),
@@ -416,6 +456,7 @@ export class Game {
           `radial-gradient(circle at 35% 35%, #fff 0 8%, ${k.body ?? ball} 30%)`)),
         trails: TRAIL_SKINS.map((t) => cosmetic('trails', t.id, t.name, t.unlock,
           t.colors ? `linear-gradient(135deg, ${t.colors.join(', ')})` : 'linear-gradient(135deg, #fff, #bff4ff, #ff8a1f)')),
+        test: this.testMode ? { coins: this.testCoins } : null,
         daily: {
           text: this.daily.text, progress: save.daily.progress, target: this.daily.target,
           reward: this.daily.reward, claimed: save.daily.claimed,
@@ -428,6 +469,7 @@ export class Game {
         onCosmetic: (kind, id) => this.equipCosmetic(kind, id),
         onPreview: (id) => this.tryOnJersey(id),
         onClaim: () => this.claimDaily(),
+        onTest: (a) => this.testAction(a),
       },
     );
   }
@@ -832,28 +874,30 @@ export class Game {
     }
   }
 
-  /** Multiplier gate: one projectile becomes `n`, fanned out sideways. */
+  /** Multiplier gate: one projectile becomes `n`, stacked upward so they stay in the same lane. */
   private split(p: Projectile, n: number): void {
-    const mid = (n - 1) / 2;
     for (let k = 1; k < n; k++) {
       const q = this.pool.acquire();
       if (!q) break;
+      const up = k * SPLIT_STACK;
+      const side = k % 2 ? SPLIT_DRIFT : -SPLIT_DRIFT;
       q.pos.copy(p.pos);
+      q.pos.y += up;
       q.prevZ = q.pos.z; // already past this gate
       q.vel.copy(p.vel);
-      q.vel.x += (k - mid) * SPLIT_SPREAD;
+      q.vel.x += side;
       q.rot.copy(p.rot);
       q.life = p.life;
       q.age = p.age;
+      q.damage = p.damage;
       q.arc = p.arc;
       q.arcLen = p.arcLen;
       q.z0 = p.z0;
       q.y0 = p.y0;
       q.y1 = p.y1;
-      q.damage = p.damage;
+      q.yOff = p.yOff + up;
       q.resetTrail();
     }
-    p.vel.x += -mid * SPLIT_SPREAD;
   }
 
   // ── blocks ────────────────────────────────────────────────

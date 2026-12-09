@@ -2,15 +2,16 @@ import * as THREE from 'three';
 import type { TierConfig } from '../config/types';
 import type { Player } from '../entities/Player';
 import type { ProjectilePool } from '../entities/Projectile';
+import { BLOOM, volleyOffsets } from './volleyPattern';
 
 const RANGE = 70;
 /** Lob length when nothing is in the lane, and the shortest lob (m). */
 const DEFAULT_LOB = 18;
 const MIN_LOB = 4;
-/** Balls actually drawn per throw; extra balls fold into per-ball damage. Keep in sync with sim SIM_FAN. */
+/** Balls actually drawn per throw (a tight pile, see volleyPattern.ts); extra balls fold into per-ball damage. */
 export const MAX_FAN = 7;
-/** Sideways speed step between neighbouring balls in the fan (u/s). */
-const FAN_SPREAD = 2.2;
+/** Lowest start height of a ball in the volley pile (m). */
+const MIN_BALL_Y = 0.6;
 const tmp = new THREE.Vector3();
 
 /** The hero auto-throws a fan of `balls` at the effective fire rate. */
@@ -66,15 +67,20 @@ export class FireSystem {
     const landY = aim ? aim.height : 0.6;
     this.player.kick();
     this.onVolley?.();
-    const mid = (k - 1) / 2;
+    const offsets = volleyOffsets(k);
+    // never start a ball below this (the pile is centred on the hand)
+    const lift = Math.max(0, MIN_BALL_Y - (tmp.y + offsets[0][1]));
     for (let j = 0; j < k; j++) {
       const p = this.pool.acquire();
       if (!p) return;
+      const [ox, oy] = offsets[j];
       p.pos.copy(tmp);
-      p.pos.x += (j - mid) * 0.12;
+      p.pos.x += ox;
+      p.pos.y += oy + lift;
       p.prevZ = p.pos.z;
       const vz = forwardSpeed + this.tier.projectileSpeed;
-      p.vel.set((j - mid) * FAN_SPREAD + (Math.random() - 0.5) * 0.4, 0, -vz);
+      p.vel.set(ox * BLOOM + (Math.random() - 0.5) * 0.1, oy * BLOOM, -vz);
+      p.yOff = oy + lift;
       p.life = RANGE / this.tier.projectileSpeed;
       p.damage = damage;
       if (this.arc > 0) {
@@ -82,7 +88,7 @@ export class FireSystem {
         p.arc = this.arc * THREE.MathUtils.clamp(arcLen / 14, 0.5, 1.4);
         p.arcLen = arcLen;
         p.z0 = p.pos.z;
-        p.y0 = p.pos.y;
+        p.y0 = tmp.y;
         p.y1 = landY;
       }
       p.resetTrail();
