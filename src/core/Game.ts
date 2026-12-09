@@ -54,7 +54,7 @@ export type GameState = 'menu' | 'run' | 'smash' | 'portal' | 'results';
 
 const CRIT_CHANCE = 0.1;
 /** Multiplier-gate splits stack the copies on top of each other (m apart) and let them drift a little sideways (m/s). */
-const SPLIT_STACK = 0.45;
+const SPLIT_STACK = 0.4;
 const SPLIT_DRIFT = 0.25;
 const GOLD = '#ffd23f';
 const GEM_BLUE = '#5ad8ff';
@@ -879,10 +879,11 @@ export class Game {
     for (let k = 1; k < n; k++) {
       const q = this.pool.acquire();
       if (!q) break;
-      const up = k * SPLIT_STACK;
-      const side = k % 2 ? SPLIT_DRIFT : -SPLIT_DRIFT;
+      const up = k * SPLIT_STACK * (0.7 + Math.random() * 0.6);
+      const side = (k % 2 ? 1 : -1) * SPLIT_DRIFT * (0.5 + Math.random());
       q.pos.copy(p.pos);
       q.pos.y += up;
+      q.pos.x += (Math.random() - 0.5) * 0.3;
       q.prevZ = q.pos.z; // already past this gate
       q.vel.copy(p.vel);
       q.vel.x += side;

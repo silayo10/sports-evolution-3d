@@ -69,7 +69,7 @@ src/
                      Projectile.ts (instanced pool + trail history), Gate.ts, Boss.ts (portal guardian, exploding death)
   systems/           FireSystem.ts (hero multishot fan), GateSystem.ts (gate rows, runner + projectile crossings),
                      BlockField.ts (instanced breakable blocks, HP label pool, gems, AoE, runner stop),
-                     gateMath.ts (pure gate rules), volleyPattern.ts (pure multishot pile offsets), evolution.ts (pure XP → tier), economy.ts (pure coin/gem rules +
+                     gateMath.ts (pure gate rules), volleyPattern.ts (pure multishot bunch offsets), evolution.ts (pure XP → tier), economy.ts (pure coin/gem rules +
                      calibrated WORLD_COIN_TABLE), smashZone.ts (pure board geometry, HP curve, speeds, arrival times,
                      boss approach)
   sim/               progression.ts (deterministic progression model + coin-table calibration; dev tool + tests)
@@ -136,9 +136,11 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
   is already beside them. **Runway:** warm-up blocks stop the hero until shot down (a lesson, not a trap). **Smash Zone:**
   the hero never stops — reaching a live block head-on is a **crash** (`Game.advance(dt, speed, lethal)`), and standing
   between two lanes means both blocks must be broken. No timer anywhere.
-- **Throwing:** `FireSystem` throws `balls` per volley as a tight **pile** of up to `MAX_FAN` (7) — two columns ±0.3 m,
-  stacked upward 0.45 m apart (`volleyPattern.ts`), blooming only slightly in flight — so a volley stays in the hero's
-  lane; extra balls fold into damage. `mul` gate splits stack the copies upward too (`SPLIT_STACK`).
+- **Throwing:** `FireSystem` throws `balls` per volley as a loose, organic **bunch** of up to `MAX_FAN` (7)
+  (`volleyPattern.ts`): a sunflower spiral in an upright oval (|x| ≤ `CLUSTER_X` 0.45, taller with more balls), spun
+  randomly every throw, jittered and staggered front-to-back, overlapping a little — never rows/columns, never a sideways
+  fan — so a volley stays in the hero's lane; extra balls fold into damage. `mul` gate splits stack copies upward with
+  random jitter (`SPLIT_STACK`).
   Damage per ball = tier damage × power. Crits 10% (×2). Tier 5 has AoE splash (50%).
 - **Gates** (`gateMath.ts`): `add`/`mul`/`div` change **balls**, `power` ±%, `rate` ±shots/s, `xp`, `tech`. Shooting
   growable gates grows them up to `GROWTH_CAP` (red can flip blue); `mul` splits projectiles. The player normally arrives
@@ -324,6 +326,7 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [x] Football quarterback throws the ball by hand (`kit.hold: 'ball'`) synced to the release frame; tiers renamed
 - [x] Basketball jump shot with an arc onto the target block; volleyball holds the ball up left-handed and strikes right
 - [x] Multishot flies as a lane-tight vertical pile (no sideways fan), splits stack upward; `BASE_ROW_HP` 750, recalibrated
+- [x] Pile loosened into an organic, randomly spun bunch (no rigid rows/columns, slight overlap)
 - [x] `?test` playtest mode: all worlds selectable, TEST bar (+coins, +gems, clear world, reset)
 
 **Next up:** Phase 9 (premium polish). Also still open: real ad adapter behind `createAdService()`; native projects on a Mac.
