@@ -9,7 +9,8 @@ import { TIER_DPS } from '../config/sports/parts';
 import { MAX_TIER, TIER_XP, tierForXp, xpToNextTier } from '../systems/evolution';
 import { applyCount, effectiveFireRate, hitsPerStep, maxGateValue, type GateDef } from '../systems/gateMath';
 import {
-  BOSS_APPROACH, LANES, ZONE_END, arrivalTime, depthFraction, rowContact, worldDamageScale,
+  BOSS_APPROACH, BOSS_PUSHBACK, BOSS_SLAM_EVERY, HIT_LOSS, LANES, SLAM_LOSS, ZONE_END, arrivalTime, ballsAfterHit,
+  depthFraction, rowContact, worldDamageScale,
 } from '../systems/smashZone';
 import { blockCoins, blockGems, bossCoins, totalCoins, worldCoinScale } from '../systems/economy';
 import {
@@ -91,35 +92,63 @@ export function simulateRun(board: BoardDef, lv: Levels, coinScale = worldCoinSc
   }
   for (const r of board.blockRows) if (r.row < 0) for (const _b of r.blocks) coins += blockCoins(board.world, -1, coinScale);
 
-  const dps = heroDps(h) * worldDamageScale(board.world);
-  const fan = Math.min(h.balls, SIM_FAN);
-  const laneDps = dps * laneFocus(fan);
-  // The hero never stops: every row in their path must be broken before they reach it, with damage
-  // starting once the last gate stops absorbing shots. A crash ends the run at that row.
+  // Balls are life: DPS scales with the stack, and every hit knocks balls off.
+  const dpsFor = (balls: number) => heroDps({ ...h, balls }) * worldDamageScale(board.world);
+  let balls = h.balls;
+  const dps = dpsFor(balls);
+  // The hero never stops: a row in their path must be broken before they reach it, with damage starting once the
+  // last gate stops absorbing shots. A row they can't break in time is smashed through at the cost of balls (no
+  // coins); losing the last ball is a knockout.
   const from = board.gateRows[board.gateRows.length - 1].at;
-  let spent = 0; // seconds of lane damage needed so far
-  let crashAt: number | null = null;
+  let spent = 0; // seconds of lane damage used so far
+  let koAt: number | null = null;
   const zone = board.blockRows.filter((r) => r.row >= 0);
   for (const r of zone) {
     const hps = r.blocks.map((b) => b.hp).sort((a, b) => a - b);
     const gapLane = r.blocks.length < LANES.length; // a missing block = free lane
     const contact = rowContact(r.row);
-    if (!gapLane) spent += hps[0] / LANE_HP_FACTOR / laneDps;
-    if (spent > arrivalTime(from, contact)) {
-      crashAt = contact;
-      break;
+    if (gapLane) continue;
+    const need = hps[0] / LANE_HP_FACTOR / (dpsFor(balls) * laneFocus(balls));
+    const arrive = arrivalTime(from, contact);
+    if (spent + need > arrive) {
+      balls = ballsAfterHit(balls, HIT_LOSS, true);
+      if (balls === 0) {
+        koAt = contact;
+        break;
+      }
+      spent = arrive;
+      continue;
     }
-    if (!gapLane) coins += blockCoins(board.world, r.row, coinScale);
+    spent += need;
+    coins += blockCoins(board.world, r.row, coinScale);
     if (r.blocks.some((b) => b.gem)) gems += blockGems(board.world) * 0.5;
   }
   let cleared = false;
-  if (crashAt === null) {
-    // spare time from the zone + the boss's march; the whole fan hits the wide boss
-    const slack = arrivalTime(from, ZONE_END) - spent;
-    cleared = board.bossHp / dps <= slack + BOSS_APPROACH;
+  if (koAt === null) {
+    // Spare zone time goes into the boss; then it marches, slamming every BOSS_SLAM_EVERY s, swatting on contact
+    // and staggering back. The whole stack hits the wide boss.
+    let hp = board.bossHp - dpsFor(balls) * Math.max(0, arrivalTime(from, ZONE_END) - spent);
+    const dt = 0.05;
+    let t = 0;
+    let march = 0;
+    let nextSlam = BOSS_SLAM_EVERY;
+    while (hp > 0 && balls > 0 && t < 120) {
+      hp -= dpsFor(balls) * dt;
+      t += dt;
+      march += dt;
+      if (t >= nextSlam) {
+        balls = ballsAfterHit(balls, SLAM_LOSS, true);
+        nextSlam += BOSS_SLAM_EVERY;
+      }
+      if (march >= BOSS_APPROACH && balls > 0) {
+        balls = ballsAfterHit(balls, HIT_LOSS, true);
+        march *= 1 - BOSS_PUSHBACK;
+      }
+    }
+    cleared = hp <= 0;
     if (cleared) coins += bossCoins(board.world, coinScale);
   }
-  const depth = crashAt === null ? 1 : depthFraction(crashAt);
+  const depth = koAt === null ? 1 : depthFraction(koAt);
   return { depth, cleared, coins, gems: Math.floor(gems), dpsAtZone: dps };
 }
 

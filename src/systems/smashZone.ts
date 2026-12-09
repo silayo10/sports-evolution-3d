@@ -27,14 +27,34 @@ export const PORTAL_AT = BOSS_AT + PORTAL_GAP;
 
 /** Runner speeds (m/s). The run starts slow on purpose. */
 export const RUNWAY_SPEED = 7;
-/** The hero never stops in the zone: running into a live block (or the boss) ends the run. */
+/** The hero never stops in the zone: running into a live block costs balls (see ballsAfterHit). */
 export const ZONE_SPEED = 6;
 export const PORTAL_SPEED = 10;
 
 /** The hero plants at the end of the zone; the boss then marches in and reaches them after this many seconds. */
 export const BOSS_APPROACH = 10;
-/** Rows in the hero's lane smashed by the rewarded `revive` ad (the one they hit + the next ones). */
-export const REVIVE_ROWS = 3;
+
+/*
+ * Balls are the hero's life. Running into a block smashes through it but knocks off HIT_LOSS of the stack
+ * (at least one). On the runway a hit can't take the last ball; in the zone and at the boss, losing the last ball
+ * is a knockout and ends the run.
+ */
+export const HIT_LOSS = 0.5;
+/** After a hit the hero can't lose balls again for this long (straddling two blocks = one hit). */
+export const HIT_GRACE = 0.4;
+/** The boss slams the ground every BOSS_SLAM_EVERY s during its march, knocking off SLAM_LOSS of the stack. */
+export const BOSS_SLAM_EVERY = 2.5;
+export const SLAM_LOSS = 0.25;
+/** Boss contact: a big swat (HIT_LOSS), then it staggers back, undoing this share of its march. */
+export const BOSS_PUSHBACK = 0.4;
+/** Balls added by the rewarded `bonus_balls` ad for the next run. */
+export const AD_BONUS_BALLS = 3;
+
+/** Balls left after a hit that knocks off `share` of the stack (at least 1). 0 = knocked out. */
+export function ballsAfterHit(balls: number, share: number, canKnockOut: boolean): number {
+  const left = balls - Math.max(1, Math.ceil(balls * share));
+  return canKnockOut ? Math.max(0, left) : Math.max(1, left);
+}
 /** Where the hero stops in front of a block: block centre + half depth + this gap (m). */
 export const BLOCK_STOP_GAP = 0.6;
 /** Distance at which the hero first touches zone row `row` (what they must break before getting there). */
@@ -48,7 +68,7 @@ export function arrivalTime(from: number, d: number): number {
   return runway + Math.max(0, d - ZONE_START) / ZONE_SPEED;
 }
 
-export const BASE_ROW_HP = 750;
+export const BASE_ROW_HP = 1200;
 export const ROW_GROWTH = 1.12;
 /**
  * Difficulty per world: ×8 HP. A player strong enough to beat world k's boss opens world k+1 around 20–35% depth

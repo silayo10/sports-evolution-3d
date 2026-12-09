@@ -10,7 +10,7 @@ import { worldPriceScale } from '../meta/Upgrades';
  * Coin multiplier per world (index = world). Calibrated so a no-ads player needs ~12 runs for World 1,
  * +2 runs per world after that. Re-run the calibration (see CLAUDE.md) after changing upgrades or boards.
  */
-export const WORLD_COIN_TABLE: number[] = [1.75,1.375,1.212,1.031,0.8709,0.7929,0.75,0.7473,0.6541,0.6114,0.5409];
+export const WORLD_COIN_TABLE: number[] = [3.75,2.804,2.298,2.075,1.756,1.715,1.476,1.514,1.374,1.264,1.144];
 const COIN_TAIL = 0.9;
 
 export function worldCoinScale(world: number): number {

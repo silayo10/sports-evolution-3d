@@ -4,7 +4,7 @@ import { SPORTS } from '../src/config/sportsConfig';
 import { TARGET_RUNS, freshLevels, simulateCampaign, simulateRun } from '../src/sim/progression';
 import { WORLD_COIN_TABLE } from '../src/systems/economy';
 import {
-  LANES, RUNWAY_SPEED, ZONE_ROWS, ZONE_SPEED, arrivalTime, bossHp, depthFraction, rowAt, rowContact, rowHp, ZONE_START, ZONE_LEN,
+  HIT_LOSS, LANES, RUNWAY_SPEED, SLAM_LOSS, ZONE_ROWS, ZONE_SPEED, arrivalTime, ballsAfterHit, bossHp, depthFraction, rowAt, rowContact, rowHp, ZONE_START, ZONE_LEN,
 } from '../src/systems/smashZone';
 
 /**
@@ -88,5 +88,20 @@ describe('no-stop smash zone', () => {
     const strong = simulateRun(boardFor(0), { ...freshLevels(), power: 60 });
     expect(strong.depth).toBe(1);
     expect(strong.cleared).toBe(true);
+  });
+});
+
+describe('balls are life', () => {
+  it('a hit knocks off half the stack (at least one)', () => {
+    expect(ballsAfterHit(10, HIT_LOSS, true)).toBe(5);
+    expect(ballsAfterHit(3, HIT_LOSS, true)).toBe(1);
+    expect(ballsAfterHit(2, HIT_LOSS, true)).toBe(1);
+    expect(ballsAfterHit(40, SLAM_LOSS, true)).toBe(30);
+    expect(ballsAfterHit(2, SLAM_LOSS, true)).toBe(1);
+  });
+  it('the last ball is a knockout in the zone, never on the runway', () => {
+    expect(ballsAfterHit(1, HIT_LOSS, true)).toBe(0);
+    expect(ballsAfterHit(1, HIT_LOSS, false)).toBe(1);
+    expect(ballsAfterHit(5, HIT_LOSS, false)).toBe(2);
   });
 });

@@ -68,6 +68,8 @@ export interface MenuView {
   skins: CosmeticCard[];
   trails: CosmeticCard[];
   daily: DailyCard;
+  /** `bonus_balls` ad on the menu: offer it, show it's banked for the next run, or hide it. */
+  bonus: { balls: number; state: 'offer' | 'ready' } | null;
   /** Test mode bar (null = off). `coins` = what the +coins button adds. */
   test: { coins: number } | null;
 }
@@ -83,6 +85,7 @@ export interface MenuHandlers {
   onPreview(id: string): void;
   onClaim(): void;
   onTest(action: TestAction): void;
+  onBonus(): void;
 }
 
 export interface ResultsView {
@@ -102,10 +105,13 @@ export interface ResultsView {
   daily: string;
   unlocks: string[];
   doubleOffer: boolean;
+  /** Offer the `bonus_balls` ad as "+3 BALLS & RETRY" (0 = hidden). */
+  bonusBalls: number;
 }
 
 export interface ResultsHandlers {
   onDouble(): void;
+  onBonusRetry(): void;
   onRetry(): void;
   onUpgrade(): void;
   onNext(): void;
@@ -351,21 +357,6 @@ export class Hud {
     }
   }
 
-  /** Crash continue offer (rewarded ad). No countdown: the player decides. */
-  showReviveOffer(rows: number, boss: boolean, onWatch: () => void, onDecline: () => void): void {
-    const what = boss ? 'Push the boss back' : `Smash the next ${rows} rows`;
-    this.offer.innerHTML = `
-      <div class="offer-card">
-        <div class="offer-title">CRASH!</div>
-        <div class="offer-sub">${what} and keep going?</div>
-        <button class="offer-watch"><span class="ad-play">▶</span> REVIVE</button>
-        <button class="offer-no">NO THANKS</button>
-      </div>`;
-    this.offer.className = 'offer visible';
-    this.offer.querySelector('.offer-watch')!.addEventListener('click', onWatch, { once: true });
-    this.offer.querySelector('.offer-no')!.addEventListener('click', onDecline, { once: true });
-  }
-
   hideOffer(): void {
     this.offer.className = 'offer';
     this.offer.innerHTML = '';
@@ -393,6 +384,9 @@ export class Hud {
           <span class="daily-count">${fmt(Math.min(d.progress, d.target))}/${fmt(d.target)}</span>${dailyBtn}</div>
       </div>
       <div class="cta">DRAG TO RUN</div>
+      ${v.bonus ? (v.bonus.state === 'ready'
+        ? `<div class="bonus-btn ready panel-ui">✓ +${v.bonus.balls} BALLS NEXT RUN</div>`
+        : `<button class="bonus-btn panel-ui" id="bonus-menu"><span class="ad-play">▶</span> START WITH +${v.bonus.balls} BALLS</button>`) : ''}
       <div class="panel panel-ui">
         ${v.test ? `<div class="test-bar"><b>TEST</b>
           <button data-test="coins">+${fmt(v.test.coins)} 🪙</button><button data-test="gems">+500 💎</button>
@@ -419,6 +413,7 @@ export class Hud {
     }));
     on('button.claim', () => h.onClaim());
     on('[data-test]', (el) => h.onTest(el.dataset.test as TestAction));
+    on('#bonus-menu', () => h.onBonus());
   }
 
   private tabBody(v: MenuView): string {
@@ -462,7 +457,7 @@ export class Hud {
 
   showResults(r: ResultsView, h: ResultsHandlers): void {
     const newBest = !r.cleared && r.depthPct > r.prevBestPct;
-    const title = r.cleared ? 'WORLD CLEARED!' : newBest ? 'NEW BEST!' : "TIME'S UP!";
+    const title = r.cleared ? 'WORLD CLEARED!' : newBest ? 'NEW BEST!' : 'KNOCKED OUT!';
     const sub = r.cleared
       ? (r.nextWorldName ? `${r.nextWorldName.toUpperCase()} UNLOCKED` : 'ALL WORLDS CLEARED')
       : `WORLD ${r.world} · ${r.sportName.toUpperCase()}`;
@@ -484,6 +479,7 @@ export class Hud {
       ${r.doubleOffer ? `<button class="double-btn" id="double-btn"><span class="ad-play">▶</span> 2× COINS</button>` : ''}
       <div class="result-extra">${r.daily ? `<div class="r-daily">${r.daily}</div>` : ''}
         ${r.unlocks.map((u) => `<div class="r-unlock">NEW! ${u}</div>`).join('')}</div>
+      ${r.bonusBalls && !r.cleared ? `<button class="bonus-btn" id="bonus-retry"><span class="ad-play">▶</span> +${r.bonusBalls} BALLS & RETRY</button>` : ''}
       <div class="result-actions">
         <button class="act act-upgrade" id="act-upgrade">UPGRADE</button>
         ${r.cleared && r.nextWorldName
@@ -499,6 +495,7 @@ export class Hud {
       el.addEventListener('click', fn);
     };
     bind('double-btn', h.onDouble);
+    bind('bonus-retry', h.onBonusRetry);
     bind('act-retry', h.onRetry);
     bind('act-upgrade', h.onUpgrade);
     bind('act-next', h.onNext);

@@ -409,3 +409,11 @@ body { display: flex; align-items: center; justify-content: center; }
 .test-bar button { flex: 1; font: inherit; font-weight: 900; font-size: 10px; padding: 6px 2px; border-radius: 7px;
   border: none; background: #ffd23f; color: #1a1200; cursor: pointer; }
 .test-bar button[data-test="reset"] { background: #ff5a5a; color: #fff; }
+
+/* ── +3 balls rewarded ad (menu + results) ─ */
+.bonus-btn { font: inherit; font-weight: 900; font-size: 13px; letter-spacing: 0.5px; color: #fff; border: 3px solid #111;
+  border-radius: 14px; padding: 7px 14px; cursor: pointer; pointer-events: auto;
+  background: linear-gradient(180deg, #4fd1ff, #1f8fe0); box-shadow: 0 4px 0 #0c4f80;
+  animation: pulse 1.2s ease-in-out infinite alternate; }
+.bonus-btn.ready { background: linear-gradient(180deg, #5be37f, #2fa84f); box-shadow: 0 4px 0 #17652d; animation: none; cursor: default; }
+.overlay.results .bonus-btn { margin-top: 6px; }

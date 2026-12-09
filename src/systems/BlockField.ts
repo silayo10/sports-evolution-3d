@@ -125,7 +125,7 @@ export class BlockField {
 
   /**
    * Furthest-forward z the hero may reach without walking into a live block (null = path clear within 4 m).
-   * On the runway the hero stops there; in the smash zone reaching it is a crash.
+   * Reaching it means running into the block (Game smashes through it at the cost of balls).
    * World z is negative forward, so the returned value is a lower bound for player z.
    */
   stopZ(x: number, z: number): number | null {
@@ -153,15 +153,15 @@ export class BlockField {
   }
 
   /**
-   * Rewarded revive: break every live block in the hero's lane over the next `rows` rows (the one they hit
-   * included). Returns the broken blocks so the game can pay them out.
+   * The hero ran into live blocks: break every live block they are touching (lane overlap, front reached, not yet
+   * passed) and return them. Body-smashed blocks pay no coins; the cost is balls.
    */
-  smashAhead(x: number, z: number, rows: number): Block[] {
+  smashInto(x: number, z: number): Block[] {
     const d = -z;
     const out: Block[] = [];
-    let n = 0;
     for (const r of this.rows) {
-      if (r.at < d - 1) continue;
+      if (r.at < d - BLOCK_HALF_DEPTH - 0.5) continue;
+      if (r.at > d + BLOCK_HALF_DEPTH + BLOCK_STOP_GAP + 0.05) break;
       for (const b of r.blocks) {
         if (!b.alive || Math.abs(x - b.x) >= BLOCK_HALF_WIDTH + HERO_HALF) continue;
         b.hp = 0;
@@ -169,7 +169,6 @@ export class BlockField {
         this.broken++;
         out.push(b);
       }
-      if (++n >= rows) break;
     }
     return out;
   }

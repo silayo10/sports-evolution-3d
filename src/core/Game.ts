@@ -27,7 +27,8 @@ import {
 import { MAX_TIER, TIER_XP, tierForXp, tierProgress, xpToNextTier } from '../systems/evolution';
 import { blockCoins, blockGems, bossCoins, bossGems, totalCoins } from '../systems/economy';
 import {
-  worldDamageScale, BLOCK_HALF_DEPTH, BOSS_APPROACH, BOSS_AT, PORTAL_AT, PORTAL_SPEED, REVIVE_ROWS, RUNWAY_SPEED, ZONE_END, ZONE_LEN, ZONE_SPEED, ZONE_START,
+  worldDamageScale, BLOCK_HALF_DEPTH, AD_BONUS_BALLS, BOSS_APPROACH, BOSS_AT, BOSS_PUSHBACK, BOSS_SLAM_EVERY, HIT_GRACE, HIT_LOSS, PORTAL_AT, PORTAL_SPEED,
+  RUNWAY_SPEED, SLAM_LOSS, ballsAfterHit, ZONE_END, ZONE_LEN, ZONE_SPEED, ZONE_START,
   depthFraction,
 } from '../systems/smashZone';
 import {
@@ -65,8 +66,10 @@ const MENU_FIRE_RATE = 2;
 /** Hand throwers: wind-up before each release, at most this long and at most this share of the throw gap. */
 const WINDUP_MAX = 0.16;
 const WINDUP_SHARE = 0.5;
-/** Seconds of stumble before the revive offer / results appear after a crash. */
-const CRASH_PAUSE = 0.8;
+/** Seconds of stumble before the results appear after a knockout. */
+const KO_PAUSE = 1.1;
+/** The boss rears back this long before each slam lands (the telegraph). */
+const SLAM_WINDUP = 0.45;
 /** The boss touches the hero when its front gets this close (m). */
 const BOSS_CONTACT = 0.9;
 
@@ -119,12 +122,15 @@ export class Game {
   /** The boss is marching at the planted hero. */
   private bossFight = false;
   private bossSpeed = 0;
-  /** Seconds since the hero crashed (null = not crashed). */
-  private crashT: number | null = null;
-  private crashedIntoBoss = false;
-  private reviveUsed = false;
-  private offerOpen = false;
-  private blocked = false;
+  /** Seconds until the boss's next slam lands. */
+  private slamIn = 0;
+  private winding = false;
+  /** Seconds since the hero lost their last ball (null = still standing). */
+  private koT: number | null = null;
+  /** Can't lose balls again until this runs out (straddling two blocks = one hit). */
+  private hitGrace = 0;
+  /** The `bonus_balls` ad was watched: the next run starts with +AD_BONUS_BALLS. */
+  private bonusReady = false;
   private portalT = 0;
   private sparkBudget = 0;
   private lastCrit = 0;
@@ -379,11 +385,9 @@ export class Game {
     this.hud.hideOffer();
     this.hud.setAdTier(false);
     this.adTierUsed = false;
-    this.reviveUsed = false;
     this.bossFight = false;
-    this.crashT = null;
-    this.offerOpen = false;
-    this.blocked = false;
+    this.koT = null;
+    this.hitGrace = 0;
     this.paused = false;
     this.cameraRig.setZoom(0);
     this.applyUpgradesToRun();
@@ -465,6 +469,8 @@ export class Game {
         trails: TRAIL_SKINS.map((t) => cosmetic('trails', t.id, t.name, t.unlock,
           t.colors ? `linear-gradient(135deg, ${t.colors.join(', ')})` : 'linear-gradient(135deg, #fff, #bff4ff, #ff8a1f)')),
         test: this.testMode ? { coins: this.testCoins } : null,
+        bonus: this.bonusReady ? { balls: AD_BONUS_BALLS, state: 'ready' }
+          : this.ads.isRewardedReady('bonus_balls') ? { balls: AD_BONUS_BALLS, state: 'offer' } : null,
         daily: {
           text: this.daily.text, progress: save.daily.progress, target: this.daily.target,
           reward: this.daily.reward, claimed: save.daily.claimed,
@@ -478,6 +484,7 @@ export class Game {
         onPreview: (id) => this.tryOnJersey(id),
         onClaim: () => this.claimDaily(),
         onTest: (a) => this.testAction(a),
+        onBonus: () => void this.claimBonusBalls(false),
       },
     );
   }
@@ -552,6 +559,11 @@ export class Game {
     }
     this.state = 'run';
     this.pool.clear(); // drop menu preview shots
+    if (this.bonusReady) {
+      this.bonusReady = false;
+      this.setBalls(this.run.balls + AD_BONUS_BALLS);
+      this.popups.spawn(this.tmp.copy(this.player.position).setY(3), `+${AD_BONUS_BALLS} BALLS!`, 'good', 1.2);
+    }
     this.hud.hideOverlay();
     this.hud.setCoins(0);
     this.hud.setGems(0);
@@ -563,7 +575,7 @@ export class Game {
   private enterZone(): void {
     this.state = 'smash';
     this.hud.setAdTier(false);
-    this.hud.showBanner('SMASH ZONE!', "Break a path — don't run into anything", 1.6);
+    this.hud.showBanner('SMASH ZONE!', 'Break a path — every hit knocks balls off!', 1.6);
     this.cameraRig.setZoom(0.45);
     this.audio.whistle();
     this.audio.roar(0.5);
@@ -575,8 +587,10 @@ export class Game {
     const boss = this.boss!;
     this.bossFight = true;
     this.bossSpeed = Math.max(0.1, (this.player.position.z - BOSS_CONTACT - boss.frontZ) / BOSS_APPROACH);
+    this.slamIn = BOSS_SLAM_EVERY;
+    this.winding = false;
     this.hud.showBoss(this.sport.boss.name);
-    this.hud.showBanner(this.sport.boss.name.toUpperCase(), 'Knock it out before it reaches you!', 1.6);
+    this.hud.showBanner(this.sport.boss.name.toUpperCase(), 'Knock it out — its slams knock balls off you!', 1.6);
     this.cameraRig.setZoom(0.85);
     this.cameraRig.addShake(0.3);
     this.audio.whistle();
@@ -584,70 +598,70 @@ export class Game {
     this.haptics.impact('heavy');
   }
 
-  /** Ran into a live block (or the boss reached the hero): stumble, then offer a revive or end the run. */
-  private crash(intoBoss: boolean): void {
-    if (this.crashT !== null) return;
-    this.crashT = 0;
-    this.crashedIntoBoss = intoBoss;
+  /**
+   * Balls are life: a hit knocks off `share` of the stack (at least one). On the runway it can't take the last ball;
+   * in the zone / at the boss, losing the last ball is a knockout.
+   */
+  private takeHit(share: number, canKnockOut: boolean, label: string): void {
+    const before = this.run.balls;
+    const left = ballsAfterHit(before, share, canKnockOut);
+    this.run.balls = left;
+    const lost = before - left;
+    const p = this.tmp.copy(this.player.position).setY(1.5);
+    const ball = this.tierConfig.projectile.parts[0].color;
+    this.particles.burst(p, ball, { count: Math.min(36, 8 + lost * 4), speed: 9, up: 6, size: 0.3, life: 0.9 });
+    this.particles.burst(p, '#ff5a5a', { count: 16, speed: 8, ring: true, up: 1, size: 0.2, gravity: 4 });
+    this.popups.spawn(p.clone().setY(3), `${label} −${lost} BALL${lost === 1 ? '' : 'S'}`, 'bad', 1.1);
     this.player.visual.stumble();
-    this.player.bounce(1.4);
-    const p = this.tmp.copy(this.player.position).setY(1.4);
-    this.particles.burst(p, '#ffffff', { count: 30, speed: 8, up: 4, size: 0.25 });
-    this.particles.burst(p, '#ff5a5a', { count: 20, speed: 10, ring: true, up: 1, size: 0.22, gravity: 4 });
-    this.popups.spawn(p.clone().setY(3), 'CRASH!', 'bad', 1.2);
+    this.player.bounce(1.2);
     this.hud.flash('bad');
-    this.time.freeze(0.12);
-    this.cameraRig.addShake(0.9);
+    this.time.freeze(0.07);
+    this.cameraRig.addShake(0.6);
     this.audio.oof();
-    this.audio.buzzer();
-    this.audio.setEngine(0);
     this.haptics.impact('heavy');
     this.haptics.notify('error');
+    if (left === 0) this.knockOut();
   }
 
-  /** After the stumble: one rewarded revive per run, otherwise straight to results. */
-  private afterCrash(): void {
-    if (!this.reviveUsed && this.ads.isRewardedReady('revive')) {
-      this.offerOpen = true;
-      this.hud.showReviveOffer(REVIVE_ROWS, this.crashedIntoBoss, () => void this.watchRevive(), () => this.declineRevive());
-    } else {
-      this.endRun(false);
-    }
+  /** Out of balls: the run ends here after a short stumble. */
+  private knockOut(): void {
+    if (this.koT !== null) return;
+    this.koT = 0;
+    this.popups.spawn(this.tmp.copy(this.player.position).setY(3.8), 'KNOCKED OUT!', 'bad', 1.4);
+    this.audio.buzzer();
+    this.audio.setEngine(0);
+    this.cameraRig.addShake(0.9);
   }
 
-  private async watchRevive(): Promise<void> {
-    if (!this.offerOpen) return;
-    this.offerOpen = false;
-    this.hud.hideOffer();
-    this.paused = true;
-    const res = await this.ads.showRewardedVideo('revive');
-    this.paused = false;
-    if (!res.rewarded || this.state !== 'smash') {
-      this.endRun(false);
-      return;
-    }
-    this.reviveUsed = true;
-    this.crashT = null;
+  /** Ran into live block(s): smash through, no coins, and lose balls (once per HIT_GRACE). */
+  private smashInto(lethal: boolean): void {
     const p = this.player.position;
-    if (this.crashedIntoBoss) {
-      this.boss!.pushBack();
-    } else {
-      for (const b of this.blocks.smashAhead(p.x, p.z, REVIVE_ROWS)) this.onBlockBroken(b);
+    for (const b of this.blocks.smashInto(p.x, p.z)) {
+      const at = this.tmp.set(b.x, b.height * 0.5, b.z);
+      for (const c of this.kindColors[b.kind]) this.particles.burst(at, c, { count: 10, speed: 10, up: 6, size: 0.32, life: 0.8 });
+      this.audio.shatter();
     }
-    this.popups.spawn(this.tmp.copy(p).setY(3), 'SMASH THROUGH!', 'tier', 1.2);
-    this.particles.burst(this.tmp.setY(1.5), GOLD, { count: 40, speed: 12, ring: true, up: 2, size: 0.28 });
-    this.hud.flash('tier');
-    this.cameraRig.addShake(0.6);
-    this.player.visual.celebrate(false); // back to running
-    this.updateEngine();
-    this.haptics.notify('success');
+    if (this.hitGrace > 0) return;
+    this.hitGrace = HIT_GRACE;
+    this.takeHit(HIT_LOSS, lethal, 'OUCH!');
   }
 
-  private declineRevive(): void {
-    if (!this.offerOpen) return;
-    this.offerOpen = false;
-    this.hud.hideOffer();
-    this.endRun(false);
+  /** Rewarded `bonus_balls`: the next run starts with +AD_BONUS_BALLS. From the results screen it retries at once. */
+  private async claimBonusBalls(thenRetry: boolean): Promise<void> {
+    if (this.paused || this.bonusReady || (this.state !== 'menu' && this.state !== 'results')) return;
+    this.paused = true;
+    const res = await this.ads.showRewardedVideo('bonus_balls');
+    this.paused = false;
+    if (!res.rewarded) return;
+    this.bonusReady = true;
+    this.audio.buy();
+    this.haptics.notify('success');
+    if (thenRetry && this.state === 'results') {
+      this.reset();
+      this.startRun();
+    } else if (this.state === 'menu') {
+      this.showMenu();
+    }
   }
 
   private onBossKilled(): void {
@@ -729,8 +743,10 @@ export class Game {
       blocks: this.blocks.broken, coins: total, gems, tier: this.run.maxTier, balls: this.run.maxBalls,
       world: w + 1, sportName: this.sport.name, nextWorldName: cleared && next ? next.name : null,
       daily: dailyLine, unlocks, doubleOffer: total > 0 && this.ads.isRewardedReady('double_coins'),
+      bonusBalls: this.ads.isRewardedReady('bonus_balls') ? AD_BONUS_BALLS : 0,
     }, {
       onDouble: () => void this.claimDouble(),
+      onBonusRetry: () => void this.claimBonusBalls(true),
       onRetry: () => { if (!this.paused) { this.reset(); this.startRun(); } },
       onUpgrade: () => { if (!this.paused) { this.menuTab = 'upgrades'; this.reset(); } },
       onNext: () => {
@@ -996,27 +1012,49 @@ export class Game {
     return null;
   }
 
+  /** The marching boss slams every BOSS_SLAM_EVERY s (telegraphed) and swats on contact, then staggers back. */
+  private updateBossAttacks(dt: number): void {
+    const boss = this.boss!;
+    if (!boss.alive) return;
+    boss.march(this.bossSpeed * dt);
+    this.slamIn -= dt;
+    if (!this.winding && this.slamIn <= SLAM_WINDUP) {
+      this.winding = true;
+      boss.windup(SLAM_WINDUP);
+    }
+    if (this.slamIn <= 0) {
+      this.slamIn += BOSS_SLAM_EVERY;
+      this.winding = false;
+      boss.slam();
+      const at = this.tmp.set(0, 0.3, boss.frontZ);
+      this.particles.burst(at, '#ffffff', { count: 40, speed: 14, ring: true, up: 1, size: 0.35, gravity: 2, life: 0.6 });
+      this.audio.knockout();
+      this.takeHit(SLAM_LOSS, true, 'SLAM!');
+      if (this.koT !== null) return;
+    }
+    if (boss.frontZ >= this.player.position.z - BOSS_CONTACT) {
+      this.takeHit(HIT_LOSS, true, 'SWAT!');
+      if (this.koT === null) boss.pushBack(BOSS_PUSHBACK);
+    }
+  }
+
   // ── movement ──────────────────────────────────────────────
 
   /**
-   * Runway: runs forward unless a live block is in the hero's lane (warm-ups are a firing lesson, not a trap).
-   * Smash zone: never stops; reaching a live block head-on is a crash. Either way the hero can't slide
-   * sideways into a block that is already beside them.
+   * The hero never stops for blocks: running into one smashes through it at the cost of balls (`smashInto`). On the
+   * runway a hit can't take the last ball; in the zone (`lethal`) it can. The hero can't slide sideways into a block
+   * that is already beside them.
    */
   private advance(dt: number, speed: number, lethal: boolean): void {
     const p = this.player.position;
     const prevX = p.x;
     const prevZ = p.z;
-    this.player.update(dt, this.input.target, this.blocked ? 0 : speed);
+    this.hitGrace = Math.max(0, this.hitGrace - dt);
+    this.player.update(dt, this.input.target, speed);
     const side = this.blocks.stopZ(p.x, p.z);
     if (side !== null && p.z < side && side > prevZ + 0.01) p.x = prevX; // block beside us: stay in our lane
     const stop = this.blocks.stopZ(p.x, p.z);
-    if (stop !== null && p.z < stop) {
-      p.z = Math.min(stop, prevZ);
-      if (lethal) this.crash(false);
-    }
-    const s2 = this.blocks.stopZ(p.x, p.z);
-    this.blocked = !lethal && s2 !== null && p.z - s2 < 0.05;
+    if (stop !== null && p.z < stop) this.smashInto(lethal);
   }
 
   // ── frame ─────────────────────────────────────────────────
@@ -1027,7 +1065,7 @@ export class Game {
   }
 
   private update(realDt: number): void {
-    if (this.paused || this.offerOpen) {
+    if (this.paused) {
       this.hud.update(realDt);
       this.cameraRig.update(realDt, this.player.position);
       return;
@@ -1047,7 +1085,7 @@ export class Game {
         break;
       case 'run': {
         this.advance(dt, RUNWAY_SPEED, false);
-        this.fire.update(dt, this.blocked ? 0 : RUNWAY_SPEED, this.fireRate, this.run.balls, this.run.power);
+        this.fire.update(dt, RUNWAY_SPEED, this.fireRate, this.run.balls, this.run.power);
         this.pool.update(dt);
         const { x, z } = this.player.position;
         this.gates.update(dt, this.pool, x, z, prevZ);
@@ -1060,26 +1098,24 @@ export class Game {
         break;
       }
       case 'smash': {
-        if (this.crashT !== null) {
-          this.crashT += dt;
+        if (this.koT !== null) {
+          this.koT += dt;
           this.player.update(dt, this.player.position.x, 0);
           this.pool.update(dt);
-          if (this.crashT >= CRASH_PAUSE && !this.offerOpen) this.afterCrash();
+          if (this.koT >= KO_PAUSE) this.endRun(false);
           break;
         }
         const boss = this.boss!;
         if (!this.bossFight && boss.alive && this.distance >= ZONE_END) this.startBossFight();
         if (this.bossFight) this.player.update(dt, this.input.target, 0); // planted: aim, don't run
         else this.advance(dt, ZONE_SPEED, true);
+        if (this.koT !== null) break;
         this.fire.update(dt, this.bossFight ? 0 : ZONE_SPEED, this.fireRate, this.run.balls, this.run.power);
         this.pool.update(dt);
         this.blocks.update(dt, this.pool, this.tierConfig.aoeRadius ?? 0);
         this.updateBossHits(realDt);
-        if (this.state !== 'smash' || this.crashT !== null) break; // knocked out / crashed this step
-        if (this.bossFight) {
-          boss.march(this.bossSpeed * dt);
-          if (boss.frontZ >= this.player.position.z - BOSS_CONTACT) this.crash(true);
-        }
+        if (this.state !== 'smash') break; // knocked the boss out this step
+        if (this.bossFight) this.updateBossAttacks(dt);
         break;
       }
       case 'portal': {

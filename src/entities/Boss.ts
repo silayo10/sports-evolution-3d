@@ -30,6 +30,10 @@ export class Boss {
   private t = 0;
   private wobble = 0;
   private debris: Debris[] = [];
+  /** Slam wind-up progress 0..1 (−1 = idle) and the squash after it lands (−1 = idle). */
+  private windT = -1;
+  private windTime = 0.45;
+  private slamT = -1;
 
   constructor(cfg: BossConfig, z: number, baseY: number, hp: number) {
     this.hp = this.maxHp = hp;
@@ -65,10 +69,23 @@ export class Boss {
     this.root.position.z = this.z;
   }
 
-  /** Back to the starting spot (rewarded revive after the boss reached the hero). */
-  pushBack(): void {
-    this.z = this.startZ;
+  /** Staggered by a swat: undo `share` of the distance marched so far. */
+  pushBack(share: number): void {
+    this.z = this.startZ + (this.z - this.startZ) * (1 - share);
     this.root.position.z = this.z;
+    this.wobble = 1;
+  }
+
+  /** Telegraph a ground slam: rear back over `time` seconds (Game lands the slam when it's done). */
+  windup(time: number): void {
+    this.windT = 0;
+    this.windTime = time;
+  }
+
+  /** The slam lands: squash down hard, then recover. */
+  slam(): void {
+    this.windT = -1;
+    this.slamT = 0;
   }
 
   /** Returns true when this hit is the killing blow. */
@@ -101,7 +118,21 @@ export class Boss {
     if (this.alive) {
       const breathe = Math.sin(this.t * 3) * 0.03;
       const w = Math.sin(this.t * 40) * this.wobble;
-      this.root.scale.set(1 + w * 0.04, 1 + breathe - w * 0.05, 1);
+      let lean = 0;
+      let rear = 0;
+      if (this.windT >= 0) {
+        this.windT = Math.min(1, this.windT + dt / this.windTime);
+        rear = this.windT;
+        lean = -0.16 * this.windT; // rears back (front is +Z after the 180° turn)
+      } else if (this.slamT >= 0) {
+        this.slamT += dt / 0.3;
+        const k = Math.max(0, 1 - this.slamT);
+        rear = -0.9 * k; // squashed flat into the ground, springing back
+        lean = 0.12 * k;
+        if (this.slamT >= 1) this.slamT = -1;
+      }
+      this.root.rotation.x = lean;
+      this.root.scale.set(1 + w * 0.04 - rear * 0.04, 1 + breathe - w * 0.05 + rear * 0.12, 1);
       // nervous shake when low
       const low = 1 - this.hp / this.maxHp;
       this.root.position.x = low > 0.7 ? (Math.random() - 0.5) * 0.15 * low : 0;

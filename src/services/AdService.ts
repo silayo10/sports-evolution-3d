@@ -8,7 +8,7 @@
  *  - Pause audio/gameplay while it runs (the game does this around the call).
  *  - `isRewardedReady` must be cheap; the HUD polls it to decide whether to show offers.
  */
-export type RewardedPlacement = 'double_coins' | 'free_tier_upgrade' | 'revive';
+export type RewardedPlacement = 'double_coins' | 'free_tier_upgrade' | 'bonus_balls';
 
 export interface AdResult {
   rewarded: boolean;
@@ -77,7 +77,7 @@ export class MockAdService implements AdService {
 const PLACEMENT_COPY: Record<RewardedPlacement, string> = {
   double_coins: 'Watch to DOUBLE your coins',
   free_tier_upgrade: 'Watch for a FREE TIER UPGRADE',
-  revive: 'Watch to REVIVE and smash through',
+  bonus_balls: 'Watch to START WITH +3 BALLS',
 };
 
 /** DOM overlay for the mock ad, drawn inside the 9:16 frame. */

@@ -3,8 +3,8 @@
 Cross-platform 3D hypercasual runner/shooter for iOS + Android (Capacitor) and mobile web (GitHub Pages).
 Each **world is a sport** (11, unlocked in order). A run: the hero jogs a runway auto-throwing balls, passing gates that
 grow multishot / power / fire rate and evolve gear + balls through 5 tiers, then hits the **Smash Zone** — 30 rows of
-lane-wide breakable sports gear the hero must shoot a path through (**running into anything ends the run**) — with the
-sport's **boss guarding the portal** to the next world.
+lane-wide breakable sports gear the hero must shoot a path through (**balls are life: every hit knocks balls off,
+losing the last one is a knockout**) — with the sport's **boss guarding the portal** to the next world.
 Progression is deliberately slow (many retries + upgrades per world); rewarded ads speed it up. All data-driven.
 
 **Read the Current Phase Checklist at the bottom first.** Update it (and commit) after every milestone.
@@ -51,7 +51,7 @@ src/
   main.ts            boot: creates Game with all SPORTS (selected sport comes from the save), exposes window.__game
   style.css          9:16 frame, HUD, popups, overlays
   core/              Game.ts (scene owner, state machine menu→run→smash→portal→results, gates/blocks/boss reactions,
-                     crash + revive, boss march, ad offers, juice),
+                     balls-as-life hits + knockout, boss march/slams/swat, ad offers, juice),
                      Loop.ts (fixed 60 Hz step), Time.ts (time scale + hit-stop)
   render/            Renderer.ts (9:16 letterbox, DPR ≤ 2), ToonMaterials.ts, Outline.ts, ModelBuilder.ts (single models),
                      CharacterAssets.ts (loads athlete GLBs + clips once, null → fallback), Uniform.ts (jersey/shorts/
@@ -87,7 +87,7 @@ src/
                      cosmetics.ts (ball skins + trail data), scenery.ts (low-poly prop/edge library + SCENERY per sport),
                      worlds.ts (boardFor(world): seeded runway gates, warm-up blocks, 30 zone rows), random.ts
   ui/                Hud.ts (coins, gems, world, progress + best marker, gauge, tier card, balls badge, boss
-                     bar, banner, flash, revive offer, tabbed menu: Upgrades / Worlds / Skins + daily card,
+                     bar, banner, flash, +3 balls ad buttons, tabbed menu: Upgrades / Worlds / Skins + daily card,
                      results with Retry / Upgrade / Next World), format.ts (12.3K … 4.5Qa)
 public/models/        athlete_m/f.glb, hair_*.glb, anims_1/2.glb, skin_*_light.jpg (≈1.1 MB, generated), CREDITS.md
 scripts/             build-characters.mjs (glTF-Transform + meshopt + sharp asset pipeline)
@@ -137,10 +137,12 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
   rows (25 m apart) and small warm-up blocks ~13 m after each (gates absorb shots, that's the firing window); the Smash
   Zone starts at 180: 30 rows × 4 lane-wide blocks (lanes x = −3/−1/1/3), row HP × `ROW_GROWTH` (1.12), one weak lane per
   row, occasional gap, gems from 40% depth; boss at `BOSS_AT`, portal at `PORTAL_AT`. Boards are seeded per world.
-- **Hero:** single athlete. Speeds: runway 7, zone 6, portal 10 m/s. The hero can never slide sideways into a block that
-  is already beside them. **Runway:** warm-up blocks stop the hero until shot down (a lesson, not a trap). **Smash Zone:**
-  the hero never stops — reaching a live block head-on is a **crash** (`Game.advance(dt, speed, lethal)`), and standing
-  between two lanes means both blocks must be broken. No timer anywhere.
+- **Hero:** single athlete. Speeds: runway 7, zone 6, portal 10 m/s. The hero never stops for blocks and can never slide
+  sideways into a block that is already beside them. No timer anywhere.
+- **Balls are life** (`ballsAfterHit` in `smashZone.ts`): running into a live block smashes through it (no coins) and
+  knocks off `HIT_LOSS` (half) of the stack, at least one, with `HIT_GRACE` 0.4 s before the next hit counts (straddling
+  two lanes = one hit). On the runway a hit can't take the last ball; in the zone and at the boss, losing the last ball is
+  a **knockout** → results ("KNOCKED OUT!"). Fewer balls also means less damage, so hits snowball.
 - **Throwing:** `FireSystem` throws `balls` per volley as a loose, organic **bunch** of up to `MAX_FAN` (7)
   (`volleyPattern.ts`): a sunflower spiral in an upright oval (|x| ≤ `CLUSTER_X` 0.45, taller with more balls), spun
   randomly every throw, jittered and staggered front-to-back, overlapping a little — never rows/columns, never a sideways
@@ -150,11 +152,10 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
 - **Gates** (`gateMath.ts`): `add`/`mul`/`div` change **balls**, `power` ±%, `rate` ±shots/s, `xp`, `tech`. Shooting
   growable gates grows them up to `GROWTH_CAP` (red can flip blue); `mul` splits projectiles. The player normally arrives
   with their chosen gate at its cap — the simulator assumes this (measured in the browser).
-- **Crash → revive:** after a short stumble the `revive` rewarded ad is offered once per run (no countdown; the player
-  taps REVIVE or NO THANKS). Revive smashes the hero's lane for `REVIVE_ROWS` (3) rows, paying their coins, or pushes the
-  boss back to its start. Otherwise the run ends at that depth.
-- **Boss:** at `ZONE_END` the hero plants and keeps throwing; the boss marches in and reaches them after `BOSS_APPROACH`
-  (10 s) — contact is a crash. Knockout → hero runs into the portal → world cleared.
+- **Boss:** at `ZONE_END` the hero plants and keeps throwing; the boss marches in (reaches them after `BOSS_APPROACH`
+  10 s), rearing back (0.45 s telegraph) and slamming every `BOSS_SLAM_EVERY` 2.5 s for `SLAM_LOSS` (25%) of the balls;
+  on contact it swats (`HIT_LOSS`) and staggers back `BOSS_PUSHBACK` (40%) of its march. Knock it out → hero runs into
+  the portal → world cleared.
 - **Rewards:** blocks pay `blockCoins(world, row)` (per-world table, NOT tied to HP — see below); gem blocks pay gems;
   knockout adds `bossCoins` + `bossGems`. Income upgrade multiplies coins. Gems buy cosmetics; daily rewards are gems.
 - **Upgrades** (the current world's coins, per-world levels): Power ×1.10/level for ×1.15 cost (uncapped long-game
@@ -167,7 +168,9 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
 ## Progression tuning (read before changing any balance number)
 - Difficulty: `BASE_ROW_HP` (opening difficulty of every world: a fresh hero opens each world at ~23–29%) and
   `WORLD_HP_SCALE` (×8 per world; cancelled by `worldDamageScale`, so it only sets how big the numbers get).
-- `BASE_ROW_HP` is 750 since volleys became a lane-tight pile (the sim's `laneFocus` is a flat 0.92 centring factor).
+- `BASE_ROW_HP` is 1200 since balls became life (hits no longer end the run); the sim's `laneFocus` is a flat 0.92
+  centring factor. The sim models hits (unbreakable row → smash through, lose balls, no coins) and the boss fight
+  (stepped: slams, swats, stagger).
 - Zone model (sim + game): every row in the hero's path must be broken before they reach it. Damage starts when the last
   runway gate stops absorbing shots; `arrivalTime(from, d)` is the time budget to reach `rowContact(row)`.
 - Pacing: `WORLD_COIN_TABLE` in `systems/economy.ts`, **calibrated** by `calibrateCoinTable()` in `sim/progression.ts`
@@ -178,8 +181,8 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
   prints `JSON.stringify(calibrateCoinTable(11))`), paste the table, then `npm test` — `tests/progression.test.ts`
   checks every world's runs (±2/+3), opening depth (15–60%), a fresh player's first run (20–45%), and that always
   watching 2× coin ads cuts total runs to 40–70%.
-- Reference (sim, no ads): W1 ≈ 12 runs (depth 23 → 32 → 42 → 51 → 61 → 67 → 73 → 79 …), W2 ≈ 14 … W11 ≈ 32; every
-  world opens at 23–29%; with 2× ads about half. Crude browser bot (no upgrades, simple lane pick): 10% in both W1 and W2.
+- Reference (sim, no ads): W1 ≈ 12 runs (depth 26 → 32 → 42 → 51 → 64 → 70 → 83 → 92 → boss attempts), W2 ≈ 15 …
+  W11 ≈ 33; every world opens at 26–29%; with 2× ads about half.
 - Cosmetics: ball skins recolor projectile **part 0** (body) + outline-less, non-glowing decals; trails replace the tier
   trail. Unlock = free | gems | achievement (lifetime `save.stats`); achievement items are never sold.
 - Daily challenge: one per local date, seeded (same for everyone); single-run kinds keep the best, `runs`/`gems` add up.
@@ -198,7 +201,8 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
 - **Ads:** game code only uses `AdService` (`isRewardedReady`, `showRewardedVideo` → `{rewarded, reason}`).
   Placements: `double_coins` (results button; coins are banked first, the ad adds the same total again),
   `free_tier_upgrade` (runway button from 30 m to 20 m before the zone, once per run *when rewarded*; skipping keeps the
-  offer) and `revive` (after a crash, once per run). `Game.paused` freezes gameplay while an ad is up. To go live, implement `AdService`
+  offer) and `bonus_balls` (+`AD_BONUS_BALLS` 3 balls for the next run: menu button, or "+3 BALLS & RETRY" on the
+  results screen). The old `revive` continue was removed (playtest: it felt bad). `Game.paused` freezes gameplay while an ad is up. To go live, implement `AdService`
   for AdMob/AppLovin (contract in `services/AdService.ts`) and return it from `createAdService()`.
 - **Touch rule:** UI inside the HUD that should not steer must `stopPropagation()` on `pointerdown`; hidden overlays
   get `pointer-events: none` via `.overlay:not(.visible) *` (a fading menu once swallowed steering drags).
@@ -341,6 +345,8 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [x] SMASH ZONE arch: title no longer clipped (labels auto-fit), arch top lifts away as the hero passes
 - [x] Every world is a fresh climb: per-world coins + upgrades (save v4), world-scaled damage/prices/payouts, recalibrated
 - [x] Fixed runway softlock: staggered balls spawned past a block's face when the hero was pressed against it
+- [x] Balls are life: hits smash through and knock balls off (KO at 0 in the zone), boss slams + swats; `revive` ad
+      replaced by `bonus_balls` (+3 balls: menu + "& RETRY"); `BASE_ROW_HP` 1200, sim models hits, recalibrated
 
 **Next up:** Phase 9 (premium polish). Also still open: real ad adapter behind `createAdService()`; native projects on a Mac.
 
