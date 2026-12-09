@@ -152,8 +152,9 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
 - **Gates** (`gateMath.ts`): `add`/`mul`/`div` change **balls**, `power` ±%, `rate` ±shots/s, `xp`, `tech`. Shooting
   growable gates grows them up to `GROWTH_CAP` (red can flip blue); `mul` splits projectiles. The player normally arrives
   with their chosen gate at its cap — the simulator assumes this (measured in the browser).
-- **Boss:** at `ZONE_END` the hero plants and keeps throwing; the boss marches in (reaches them after `BOSS_APPROACH`
-  10 s), rearing back (0.45 s telegraph) and slamming every `BOSS_SLAM_EVERY` 2.5 s for `SLAM_LOSS` (25%) of the balls;
+- **Boss:** after the last row the hero runs `PLANT_GAP` (3 m) into a clear stretch and plants at `PLANT_AT`; the boss
+  starts `BOSS_GAP` (19 m) past the zone end, so the fight opens with ~14 m of open field. It marches in (reaches the hero
+  after `BOSS_APPROACH` 10 s), rearing back (0.45 s telegraph) and slamming every `BOSS_SLAM_EVERY` 2.5 s for `SLAM_LOSS` (25%) of the balls;
   on contact it swats (`HIT_LOSS`) and staggers back `BOSS_PUSHBACK` (40%) of its march. Knock it out → hero runs into
   the portal → world cleared.
 - **Rewards:** blocks pay `blockCoins(world, row)` (per-world table, NOT tied to HP — see below); gem blocks pay gems;
@@ -345,6 +346,7 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [x] SMASH ZONE arch: title no longer clipped (labels auto-fit), arch top lifts away as the hero passes
 - [x] Every world is a fresh climb: per-world coins + upgrades (save v4), world-scaled damage/prices/payouts, recalibrated
 - [x] Fixed runway softlock: staggered balls spawned past a block's face when the hero was pressed against it
+- [x] Boss fight opens with ~14 m of open field (hero plants 3 m past the zone, boss starts 19 m past it)
 - [x] Balls are life: hits smash through and knock balls off (KO at 0 in the zone), boss slams + swats; `revive` ad
       replaced by `bonus_balls` (+3 balls: menu + "& RETRY"); `BASE_ROW_HP` 1200, sim models hits, recalibrated
 

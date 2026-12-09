@@ -11,7 +11,10 @@ export const ROW_GAP = 2.4;
 /** First row sits this far past the checkered zone line. */
 export const ZONE_LEAD = 4;
 export const ZONE_LEN = ZONE_LEAD + ZONE_ROWS * ROW_GAP;
-export const BOSS_GAP = 7;
+/** After the last row the hero runs PLANT_GAP m into a clear stretch and plants; the boss starts BOSS_GAP m past the
+ * zone end, so the fight opens with ~16 m of open field between them. */
+export const PLANT_GAP = 3;
+export const BOSS_GAP = 19;
 export const PORTAL_GAP = 9;
 
 /** Lane centres; blocks are lane-wide so a row is a wall you must break (or find a gap in). */
@@ -22,6 +25,7 @@ export const BLOCK_HALF_DEPTH = 0.6;
 
 export const ZONE_START = RUNWAY_LEN;
 export const ZONE_END = RUNWAY_LEN + ZONE_LEN;
+export const PLANT_AT = ZONE_END + PLANT_GAP;
 export const BOSS_AT = ZONE_END + BOSS_GAP;
 export const PORTAL_AT = BOSS_AT + PORTAL_GAP;
 

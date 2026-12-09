@@ -28,7 +28,7 @@ import { MAX_TIER, TIER_XP, tierForXp, tierProgress, xpToNextTier } from '../sys
 import { blockCoins, blockGems, bossCoins, bossGems, totalCoins } from '../systems/economy';
 import {
   worldDamageScale, BLOCK_HALF_DEPTH, AD_BONUS_BALLS, BOSS_APPROACH, BOSS_AT, BOSS_PUSHBACK, BOSS_SLAM_EVERY, HIT_GRACE, HIT_LOSS, PORTAL_AT, PORTAL_SPEED,
-  RUNWAY_SPEED, SLAM_LOSS, ballsAfterHit, ZONE_END, ZONE_LEN, ZONE_SPEED, ZONE_START,
+  PLANT_AT, RUNWAY_SPEED, SLAM_LOSS, ballsAfterHit, ZONE_LEN, ZONE_SPEED, ZONE_START,
   depthFraction,
 } from '../systems/smashZone';
 import {
@@ -1106,7 +1106,7 @@ export class Game {
           break;
         }
         const boss = this.boss!;
-        if (!this.bossFight && boss.alive && this.distance >= ZONE_END) this.startBossFight();
+        if (!this.bossFight && boss.alive && this.distance >= PLANT_AT) this.startBossFight();
         if (this.bossFight) this.player.update(dt, this.input.target, 0); // planted: aim, don't run
         else this.advance(dt, ZONE_SPEED, true);
         if (this.koT !== null) break;

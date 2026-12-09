@@ -9,7 +9,7 @@ import { TIER_DPS } from '../config/sports/parts';
 import { MAX_TIER, TIER_XP, tierForXp, xpToNextTier } from '../systems/evolution';
 import { applyCount, effectiveFireRate, hitsPerStep, maxGateValue, type GateDef } from '../systems/gateMath';
 import {
-  BOSS_APPROACH, BOSS_PUSHBACK, BOSS_SLAM_EVERY, HIT_LOSS, LANES, SLAM_LOSS, ZONE_END, arrivalTime, ballsAfterHit,
+  BOSS_APPROACH, BOSS_PUSHBACK, BOSS_SLAM_EVERY, HIT_LOSS, LANES, SLAM_LOSS, PLANT_AT, arrivalTime, ballsAfterHit,
   depthFraction, rowContact, worldDamageScale,
 } from '../systems/smashZone';
 import { blockCoins, blockGems, bossCoins, totalCoins, worldCoinScale } from '../systems/economy';
@@ -127,7 +127,7 @@ export function simulateRun(board: BoardDef, lv: Levels, coinScale = worldCoinSc
   if (koAt === null) {
     // Spare zone time goes into the boss; then it marches, slamming every BOSS_SLAM_EVERY s, swatting on contact
     // and staggering back. The whole stack hits the wide boss.
-    let hp = board.bossHp - dpsFor(balls) * Math.max(0, arrivalTime(from, ZONE_END) - spent);
+    let hp = board.bossHp - dpsFor(balls) * Math.max(0, arrivalTime(from, PLANT_AT) - spent);
     const dt = 0.05;
     let t = 0;
     let march = 0;
