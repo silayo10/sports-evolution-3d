@@ -133,6 +133,8 @@ export class Game {
   autoGfx = true;
   private fpsTime = 0;
   private fpsFrames = 0;
+  /** The portal swirl wipe has started (once per clear). */
+  private portalWipe = false;
   /** Boss intro progress in real seconds (null = not playing). */
   private introT: number | null = null;
   /** Seconds until the boss's next slam lands. */
@@ -447,6 +449,7 @@ export class Game {
     this.bossFight = false;
     this.koT = null;
     this.introT = null;
+    this.portalWipe = false;
     this.cameraRig.setFocus(null);
     this.hitGrace = 0;
     this.paused = false;
@@ -838,6 +841,7 @@ export class Game {
         this.menuTab = 'upgrades';
         this.loadSport(next);
         this.reset();
+        this.hud.fadeFromWhite(); // arrive in the new world through the portal's white
       },
     });
   }
@@ -1218,11 +1222,19 @@ export class Game {
         this.portalT += dt;
         this.player.update(dt, 0, this.portalT > 0.8 ? PORTAL_SPEED : 0);
         this.pool.update(dt);
-        if (this.distance >= PORTAL_AT - 0.5) {
+        if (!this.portalWipe && this.distance >= PORTAL_AT - 4) {
+          // camera pushes into the swirl while the wipe spins up; results appear under the white flash
+          this.portalWipe = true;
+          const c = this.tmp.set(0, 3.4, -PORTAL_AT);
+          this.cameraRig.setFocus(new THREE.Vector3(0, 3.6, -PORTAL_AT + 5), c);
           this.audio.portal();
-          this.hud.flash('tier');
-          this.particles.burst(this.tmp.set(0, 3, -PORTAL_AT), this.sport.arena.accent, { count: 60, speed: 12, ring: true, size: 0.3 });
-          this.endRun(true);
+          this.haptics.notify('success');
+          this.particles.burst(c, this.sport.arena.accent, { count: 60, speed: 12, ring: true, size: 0.3 });
+          const a = this.sport.arena;
+          this.hud.portalWipe([a.accent, a.accent2, '#ffffff'], () => {
+            this.cameraRig.setFocus(null);
+            this.endRun(true);
+          });
         }
         break;
       }

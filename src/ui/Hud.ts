@@ -357,6 +357,31 @@ export class Hud {
     this.restartAnim(this.flashEl, kind);
   }
 
+  /**
+   * Portal wipe: a swirl in the world's colors spins open from the centre until it fills the screen, flashes white,
+   * calls `onCovered` (swap what's underneath), then fades away.
+   */
+  portalWipe(colors: string[], onCovered: () => void): void {
+    const el = document.createElement('div');
+    el.className = 'portal-wipe';
+    const stops = [...colors, ...colors].map((c, i, a) => `${c} ${(i / a.length) * 100}% ${((i + 1) / a.length) * 100}%`).join(', ');
+    el.innerHTML = `<div class="pw-swirl" style="background: conic-gradient(${stops})"></div><div class="pw-white"></div>`;
+    this.root.appendChild(el);
+    setTimeout(() => {
+      onCovered();
+      el.classList.add('out');
+    }, 1000);
+    setTimeout(() => el.remove(), 1600);
+  }
+
+  /** Arrive somewhere new: white that fades away. */
+  fadeFromWhite(): void {
+    const el = document.createElement('div');
+    el.className = 'fade-white';
+    this.root.appendChild(el);
+    setTimeout(() => el.remove(), 900);
+  }
+
   /** Boss intro name card: a dark band that slams in over the screen, then fades. */
   showBossCard(world: number, name: string, seconds = 1.6): void {
     const el = document.createElement('div');

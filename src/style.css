@@ -482,3 +482,16 @@ body { display: flex; align-items: center; justify-content: center; }
 .map-pin { position: absolute; top: -22px; width: 18px; height: 18px; background: #ff477e; border: 3px solid #111;
   border-radius: 50% 50% 50% 0; transform: rotate(-45deg); animation: pin-bob 0.8s ease-in-out infinite alternate; }
 @keyframes pin-bob { from { margin-top: 0; } to { margin-top: -5px; } }
+
+/* ── Portal transition ─ */
+.portal-wipe { position: absolute; inset: 0; z-index: 40; pointer-events: none; overflow: hidden; }
+.pw-swirl { position: absolute; left: 50%; top: 42%; width: 260%; aspect-ratio: 1; margin: -130% 0 0 -130%; border-radius: 50%;
+  animation: pw-open 0.95s cubic-bezier(.6,0,.4,1) both, pw-spin 0.6s linear infinite;
+  -webkit-mask: radial-gradient(circle, #000 55%, transparent 72%); mask: radial-gradient(circle, #000 55%, transparent 72%); }
+.pw-white { position: absolute; inset: 0; background: #fff; animation: pw-white 1s ease-in both; }
+.portal-wipe.out { opacity: 0; transition: opacity 0.55s ease-out; }
+@keyframes pw-open { from { transform: scale(0) rotate(0deg); } to { transform: scale(1.4) rotate(540deg); } }
+@keyframes pw-spin { to { rotate: 360deg; } }
+@keyframes pw-white { 0%, 60% { opacity: 0; } 100% { opacity: 1; } }
+.fade-white { position: absolute; inset: 0; z-index: 40; background: #fff; pointer-events: none; animation: fw-out 0.85s ease-out forwards; }
+@keyframes fw-out { from { opacity: 1; } to { opacity: 0; } }
