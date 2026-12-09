@@ -48,7 +48,7 @@ export function arrivalTime(from: number, d: number): number {
   return runway + Math.max(0, d - ZONE_START) / ZONE_SPEED;
 }
 
-export const BASE_ROW_HP = 290;
+export const BASE_ROW_HP = 750;
 export const ROW_GROWTH = 1.12;
 /**
  * Difficulty per world: ×8 HP. A player strong enough to beat world k's boss opens world k+1 around 20–35% depth

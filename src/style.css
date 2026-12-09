@@ -401,3 +401,11 @@ body { display: flex; align-items: center; justify-content: center; }
 /* store: make room for the athlete showcase */
 .overlay.menu.compact .title, .overlay.menu.compact .daily, .overlay.menu.compact .cta { display: none; }
 .overlay.menu.compact .tab-body { max-height: min(38vh, 270px); }
+
+/* ── Test mode (?test): playtest bar ─ */
+.test-bar { display: flex; align-items: center; gap: 4px; padding: 4px; margin-bottom: 6px; border-radius: 10px;
+  background: repeating-linear-gradient(45deg, #3a2a00 0 8px, #4a3600 8px 16px); border: 2px solid #ffd23f; }
+.test-bar b { font-size: 11px; color: #ffd23f; letter-spacing: 1px; padding: 0 4px; }
+.test-bar button { flex: 1; font: inherit; font-weight: 900; font-size: 10px; padding: 6px 2px; border-radius: 7px;
+  border: none; background: #ffd23f; color: #1a1200; cursor: pointer; }
+.test-bar button[data-test="reset"] { background: #ff5a5a; color: #fff; }

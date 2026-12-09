@@ -68,7 +68,11 @@ export interface MenuView {
   skins: CosmeticCard[];
   trails: CosmeticCard[];
   daily: DailyCard;
+  /** Test mode bar (null = off). `coins` = what the +coins button adds. */
+  test: { coins: number } | null;
 }
+
+export type TestAction = 'coins' | 'gems' | 'clear' | 'reset';
 
 export interface MenuHandlers {
   onBuy(id: UpgradeId): void;
@@ -78,6 +82,7 @@ export interface MenuHandlers {
   /** Try a jersey on without buying. */
   onPreview(id: string): void;
   onClaim(): void;
+  onTest(action: TestAction): void;
 }
 
 export interface ResultsView {
@@ -389,6 +394,9 @@ export class Hud {
       </div>
       <div class="cta">DRAG TO RUN</div>
       <div class="panel panel-ui">
+        ${v.test ? `<div class="test-bar"><b>TEST</b>
+          <button data-test="coins">+${fmt(v.test.coins)} 🪙</button><button data-test="gems">+500 💎</button>
+          <button data-test="clear">CLEAR WORLD</button><button data-test="reset">RESET</button></div>` : ''}
         <div class="tabs">${tabs}</div>
         <div class="tab-body">${this.tabBody(v)}</div>
       </div>`;
@@ -410,6 +418,7 @@ export class Hud {
       h.onPreview(el.dataset.preview!);
     }));
     on('button.claim', () => h.onClaim());
+    on('[data-test]', (el) => h.onTest(el.dataset.test as TestAction));
   }
 
   private tabBody(v: MenuView): string {

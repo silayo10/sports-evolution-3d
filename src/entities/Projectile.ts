@@ -26,6 +26,8 @@ export class Projectile {
   z0 = 0;
   y0 = 0;
   y1 = 0;
+  /** Height offset of this ball within its volley pile (kept on top of the lob). */
+  yOff = 0;
   /** Trail history ring buffer. */
   readonly hist = new Float32Array(TRAIL_LEN * 3);
   histHead = 0;
@@ -76,6 +78,7 @@ export class ProjectilePool {
     if (!p) return null;
     p.age = 0;
     p.arc = 0;
+    p.yOff = 0;
     p.rot.set(0, 0, 0);
     this.active.push(p);
     return p;
@@ -116,7 +119,7 @@ export class ProjectilePool {
       p.pos.addScaledVector(p.vel, dt);
       if (p.arc > 0) {
         const u = (p.z0 - p.pos.z) / p.arcLen;
-        p.pos.y = Math.max(ARC_FLOOR, p.y0 + (p.y1 - p.y0) * u + p.arc * 4 * u * (1 - u));
+        p.pos.y = Math.max(ARC_FLOOR, p.y0 + (p.y1 - p.y0) * u + p.arc * 4 * u * (1 - u) + p.yOff);
       }
       if (dt > 0) p.pushHist();
       switch (this.spin) {

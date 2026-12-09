@@ -21,10 +21,14 @@ import {
 const REF_RATES = [3, 4, 5, 6, 8];
 /** Projectiles actually drawn per throw (extra balls fold into damage). Must match FireSystem.MAX_FAN. */
 export const SIM_FAN = 7;
-/** Share of a throw that hits the blocking lane block, by fan size. Calibrated from bot runs. */
-export function laneFocus(fan: number): number {
-  return 1 / (1 + 0.28 * (Math.min(fan, SIM_FAN) - 1));
+/**
+ * Share of a throw that hits the blocking lane block. Volleys fly as a tight pile inside one lane
+ * (volleyPattern.ts), so this is about the player keeping centred in the lane, not the ball count.
+ */
+export function laneFocus(_fan: number): number {
+  return LANE_CENTERING;
 }
+const LANE_CENTERING = 0.92;
 /** A real player rarely picks the weakest lane perfectly. */
 const LANE_HP_FACTOR = 0.8;
 
@@ -106,7 +110,6 @@ export function simulateRun(board: BoardDef, lv: Levels, coinScale = worldCoinSc
       break;
     }
     if (!gapLane) coins += blockCoins(board.world, r.row, coinScale);
-    if (fan >= 3) coins += Math.round(blockCoins(board.world, r.row, coinScale) * 0.6); // neighbours cracked by the fan
     if (r.blocks.some((b) => b.gem)) gems += blockGems(board.world) * 0.5;
   }
   let cleared = false;
