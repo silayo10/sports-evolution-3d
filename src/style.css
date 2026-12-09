@@ -431,3 +431,13 @@ body { display: flex; align-items: center; justify-content: center; }
 @keyframes bc-slam { from { transform: skewY(-4deg) scale(2.4); opacity: 0; } to { transform: skewY(-4deg) scale(1); opacity: 1; } }
 @keyframes bc-shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
 @keyframes bc-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* ── Results reveal ─ */
+.overlay.results .rv { animation: rv-in 0.38s var(--d, 0s) both cubic-bezier(.2,1.4,.4,1); }
+.overlay.results.win .stamp { animation: rv-stamp 0.5s 0.05s both cubic-bezier(.3,1.6,.5,1); }
+@keyframes rv-in { from { opacity: 0; transform: translateY(16px) scale(0.9); } to { opacity: 1; transform: none; } }
+@keyframes rv-stamp { from { opacity: 0; transform: scale(3) rotate(-10deg); } 70% { opacity: 1; } to { opacity: 1; transform: scale(1) rotate(-3deg); } }
+.overlay.results .late { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%;
+  transition: opacity 0.35s, transform 0.35s cubic-bezier(.2,1.4,.4,1); }
+.overlay.results.revealing .late { opacity: 0; transform: translateY(20px); pointer-events: none; }
+.overlay.results.revealing .late * { pointer-events: none !important; }

@@ -764,7 +764,13 @@ export class Game {
       world: w + 1, sportName: this.sport.name, nextWorldName: cleared && next ? next.name : null,
       daily: dailyLine, unlocks, doubleOffer: total > 0 && this.ads.isRewardedReady('double_coins'),
       bonusBalls: this.ads.isRewardedReady('bonus_balls') ? AD_BONUS_BALLS : 0,
+      wallet: wp.coins,
     }, {
+      sfx: {
+        tick: () => this.audio.tick(),
+        coin: () => this.audio.coin(),
+        stamp: () => { this.audio.slam(); this.audio.roar(0.7); this.haptics.impact('medium'); },
+      },
       onDouble: () => void this.claimDouble(),
       onBonusRetry: () => void this.claimBonusBalls(true),
       onRetry: () => { if (!this.paused) { this.reset(); this.startRun(); } },

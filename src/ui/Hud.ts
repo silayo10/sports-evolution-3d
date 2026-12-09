@@ -107,9 +107,19 @@ export interface ResultsView {
   doubleOffer: boolean;
   /** Offer the `bonus_balls` ad as "+3 BALLS & RETRY" (0 = hidden). */
   bonusBalls: number;
+  /** World wallet after banking this run's coins (the coin pill counts up to it during the reveal). */
+  wallet: number;
+}
+
+/** Sounds the results reveal plays (Hud has no audio of its own). */
+export interface RevealSfx {
+  tick(): void;
+  coin(): void;
+  stamp(): void;
 }
 
 export interface ResultsHandlers {
+  sfx?: RevealSfx;
   onDouble(): void;
   onBonusRetry(): void;
   onRetry(): void;
@@ -471,33 +481,37 @@ export class Hud {
     const sub = r.cleared
       ? (r.nextWorldName ? `${r.nextWorldName.toUpperCase()} UNLOCKED` : 'ALL WORLDS CLEARED')
       : `WORLD ${r.world} · ${r.sportName.toUpperCase()}`;
+    const pct = r.cleared ? 100 : r.depthPct;
     this.overlay.innerHTML = `
-      <div class="title">${title}</div>
-      <div class="world">${sub}</div>
-      <div class="depth-meter">
-        <div class="depth-pct">${r.cleared ? 100 : r.depthPct}<small>%</small></div>
-        <div class="depth-bar"><div style="width:${r.cleared ? 100 : r.depthPct}%"></div>
+      <div class="title rv stamp" style="--d:0s">${title}</div>
+      <div class="world rv" style="--d:.15s">${sub}</div>
+      <div class="depth-meter rv" style="--d:.25s">
+        <div class="depth-pct"><span id="r-pct">0</span><small>%</small></div>
+        <div class="depth-bar"><div id="r-bar" style="width:0%"></div>
           ${r.prevBestPct > 0 ? `<i style="left:${r.prevBestPct}%"></i>` : ''}</div>
         <div class="depth-cap">${r.cleared ? 'BOSS KNOCKED OUT' : `SMASH ZONE COMPLETE · BEST ${Math.max(r.depthPct, r.prevBestPct)}%`}</div>
       </div>
       <div class="breakdown">
-        <div><span>Blocks smashed</span><b>${r.blocks}</b></div>
-        <div><span>Tier · balls</span><b>${r.tier + 1} · ×${r.balls}</b></div>
-        <div><span>Gems</span><b>${GEM}${fmt(r.gems)}</b></div>
-        <div class="total"><span>COINS</span><b id="r-total">${COIN}${fmt(r.coins)}</b></div>
+        <div class="rv" style="--d:1.0s"><span>Blocks smashed</span><b>${r.blocks}</b></div>
+        <div class="rv" style="--d:1.1s"><span>Tier · balls</span><b>${r.tier + 1} · ×${r.balls}</b></div>
+        <div class="rv" style="--d:1.2s"><span>Gems</span><b>${GEM}${fmt(r.gems)}</b></div>
+        <div class="total rv" style="--d:1.3s"><span>COINS</span><b id="r-total">${COIN}0</b></div>
       </div>
-      ${r.doubleOffer ? `<button class="double-btn" id="double-btn"><span class="ad-play">▶</span> 2× COINS</button>` : ''}
-      <div class="result-extra">${r.daily ? `<div class="r-daily">${r.daily}</div>` : ''}
-        ${r.unlocks.map((u) => `<div class="r-unlock">NEW! ${u}</div>`).join('')}</div>
-      ${r.bonusBalls && !r.cleared ? `<button class="bonus-btn" id="bonus-retry"><span class="ad-play">▶</span> +${r.bonusBalls} BALLS & RETRY</button>` : ''}
-      <div class="result-actions">
-        <button class="act act-upgrade" id="act-upgrade">UPGRADE</button>
-        ${r.cleared && r.nextWorldName
-          ? `<button class="act act-main" id="act-next">NEXT WORLD ▶</button>`
-          : `<button class="act act-main" id="act-retry">RETRY ↻</button>`}
+      <div class="late">
+        ${r.doubleOffer ? `<button class="double-btn" id="double-btn"><span class="ad-play">▶</span> 2× COINS</button>` : ''}
+        ${r.bonusBalls && !r.cleared ? `<button class="bonus-btn" id="bonus-retry"><span class="ad-play">▶</span> +${r.bonusBalls} BALLS & RETRY</button>` : ''}
+        <div class="result-extra">${r.daily ? `<div class="r-daily">${r.daily}</div>` : ''}
+          ${r.unlocks.map((u) => `<div class="r-unlock">NEW! ${u}</div>`).join('')}</div>
+        <div class="result-actions">
+          <button class="act act-upgrade" id="act-upgrade">UPGRADE</button>
+          ${r.cleared && r.nextWorldName
+            ? `<button class="act act-main" id="act-next">NEXT WORLD ▶</button>`
+            : `<button class="act act-main" id="act-retry">RETRY ↻</button>`}
+        </div>
       </div>`;
-    this.overlay.className = `overlay visible results ${r.cleared || newBest ? 'win' : 'lose'}`;
+    this.overlay.className = `overlay visible results revealing ${r.cleared || newBest ? 'win' : 'lose'}`;
     this.root.classList.add('in-menu');
+    this.reveal(r, pct, h.sfx);
     const bind = (id: string, fn: () => void) => {
       const el = this.overlay.querySelector<HTMLButtonElement>(`#${id}`);
       if (!el) return;
@@ -512,6 +526,62 @@ export class Hud {
   }
 
   /** After the 2× coins ad pays out. */
+  private revealToken = 0;
+
+  /**
+   * Results reveal: the title stamps in, depth counts up with ticks while the bar fills, rows slide in, the coin
+   * total counts up while coins fly into the wallet pill, then the buttons arrive (no accidental skip taps).
+   */
+  private reveal(r: ResultsView, pct: number, sfx?: RevealSfx): void {
+    const token = ++this.revealToken;
+    const pctEl = this.overlay.querySelector<HTMLElement>('#r-pct');
+    const bar = this.overlay.querySelector<HTMLElement>('#r-bar');
+    const total = this.overlay.querySelector<HTMLElement>('#r-total');
+    const startWallet = Math.max(0, r.wallet - r.coins);
+    this.setCoins(startWallet);
+    if (r.cleared || r.depthPct > r.prevBestPct) setTimeout(() => token === this.revealToken && sfx?.stamp(), 120);
+    const count = (from: number, to: number, ms: number, delay: number, draw: (v: number) => void, tick?: () => void) => {
+      const t0 = performance.now() + delay;
+      let last = -1;
+      const step = (now: number) => {
+        if (token !== this.revealToken) return;
+        const k = Math.max(0, Math.min(1, (now - t0) / ms));
+        const e = 1 - Math.pow(1 - k, 3);
+        const v = from + (to - from) * e;
+        draw(v);
+        const q = Math.floor(e * 12);
+        if (k > 0 && q !== last) { last = q; tick?.(); }
+        if (k < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    };
+    count(0, pct, 750, 350, (v) => {
+      if (pctEl) pctEl.textContent = String(Math.round(v));
+      if (bar) bar.style.width = `${v}%`;
+    }, () => sfx?.tick());
+    count(0, r.coins, 800, 1350, (v) => {
+      if (total) total.innerHTML = `${COIN}${fmt(Math.round(v))}`;
+      this.setCoins(startWallet + Math.round(v));
+    });
+    if (r.coins > 0) {
+      setTimeout(() => {
+        if (token !== this.revealToken || !total) return;
+        const a = total.getBoundingClientRect();
+        const o = this.root.getBoundingClientRect();
+        for (let i = 0; i < 4; i++) {
+          setTimeout(() => {
+            if (token !== this.revealToken) return;
+            this.flyCoins(a.left - o.left + 20, a.top - o.top, 2);
+            sfx?.coin();
+          }, i * 160);
+        }
+      }, 1400);
+    }
+    setTimeout(() => {
+      if (token === this.revealToken) this.overlay.classList.remove('revealing');
+    }, 2100);
+  }
+
   markDoubled(total: number): void {
     const t = this.overlay.querySelector('#r-total');
     if (t) t.innerHTML = `${COIN}${fmt(total)} <em>×2</em>`;
