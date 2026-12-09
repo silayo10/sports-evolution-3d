@@ -9,11 +9,11 @@ import { TIER_DPS } from '../config/sports/parts';
 import { MAX_TIER, TIER_XP, tierForXp, xpToNextTier } from '../systems/evolution';
 import { applyCount, effectiveFireRate, hitsPerStep, maxGateValue, type GateDef } from '../systems/gateMath';
 import {
-  BASE_SHOT_CLOCK, BOSS_OVERTIME, LANES, ROW_GAP, ZONE_ROWS, ZONE_SPEED, ZONE_LEAD,
+  BOSS_APPROACH, LANES, ZONE_END, arrivalTime, depthFraction, rowContact,
 } from '../systems/smashZone';
 import { blockCoins, blockGems, bossCoins, totalCoins, worldCoinScale } from '../systems/economy';
 import {
-  UPGRADES, fireRateBonus, incomeMultiplier, powerMultiplier, shotClockBonus, startingBalls, upgradeCost,
+  UPGRADES, fireRateBonus, incomeMultiplier, powerMultiplier, startingBalls, upgradeCost,
   type UpgradeId,
 } from '../meta/Upgrades';
 
@@ -90,36 +90,37 @@ export function simulateRun(board: BoardDef, lv: Levels, coinScale = worldCoinSc
   const dps = heroDps(h);
   const fan = Math.min(h.balls, SIM_FAN);
   const laneDps = dps * laneFocus(fan);
-  let time = BASE_SHOT_CLOCK + shotClockBonus(lv.shotClock);
-  time -= ZONE_LEAD / ZONE_SPEED;
-  let depthRows = 0;
+  // The hero never stops: every row in their path must be broken before they reach it, with damage
+  // starting once the last gate stops absorbing shots. A crash ends the run at that row.
+  const from = board.gateRows[board.gateRows.length - 1].at;
+  let spent = 0; // seconds of lane damage needed so far
+  let crashAt: number | null = null;
   const zone = board.blockRows.filter((r) => r.row >= 0);
   for (const r of zone) {
     const hps = r.blocks.map((b) => b.hp).sort((a, b) => a - b);
     const gapLane = r.blocks.length < LANES.length; // a missing block = free lane
-    const laneHp = gapLane ? 0 : hps[0] / LANE_HP_FACTOR;
-    const need = laneHp / laneDps + ROW_GAP / ZONE_SPEED;
-    if (need > time) {
-      depthRows += Math.max(0, time / need);
-      time = 0;
+    const contact = rowContact(r.row);
+    if (!gapLane) spent += hps[0] / LANE_HP_FACTOR / laneDps;
+    if (spent > arrivalTime(from, contact)) {
+      crashAt = contact;
       break;
     }
-    time -= need;
-    depthRows += 1;
     if (!gapLane) coins += blockCoins(board.world, r.row, coinScale);
     if (fan >= 3) coins += Math.round(blockCoins(board.world, r.row, coinScale) * 0.6); // neighbours cracked by the fan
     if (r.blocks.some((b) => b.gem)) gems += blockGems(board.world) * 0.5;
   }
   let cleared = false;
-  if (depthRows >= ZONE_ROWS) {
-    time += BOSS_OVERTIME;
-    cleared = board.bossHp / dps <= time;
+  if (crashAt === null) {
+    // spare time from the zone + the boss's march; the whole fan hits the wide boss
+    const slack = arrivalTime(from, ZONE_END) - spent;
+    cleared = board.bossHp / dps <= slack + BOSS_APPROACH;
     if (cleared) coins += bossCoins(board.world, coinScale);
   }
-  return { depth: Math.min(1, depthRows / ZONE_ROWS), cleared, coins, gems: Math.floor(gems), dpsAtZone: dps };
+  const depth = crashAt === null ? 1 : depthFraction(crashAt);
+  return { depth, cleared, coins, gems: Math.floor(gems), dpsAtZone: dps };
 }
 
-const BUY_ORDER: UpgradeId[] = ['power', 'fireRate', 'shotClock', 'multishot', 'income', 'startTier'];
+const BUY_ORDER: UpgradeId[] = ['power', 'fireRate', 'multishot', 'income', 'startTier'];
 
 /** Casual buyer: after each run keep buying the cheapest affordable upgrade. */
 export function spendCoins(lv: Levels, coins: number): { lv: Levels; coins: number } {

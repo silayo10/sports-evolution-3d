@@ -43,6 +43,8 @@ export function validateSport(s: SportConfig): string[] {
     if (!JERSEY_PATTERNS.includes(k.pattern)) errors.push(`kit: bad pattern ${k.pattern}`);
     if (!HEX.test(k.socks) || !HEX.test(k.shoes) || !HEX.test(k.hairColor)) errors.push('kit: bad socks/shoes/hair color');
     k.gear.forEach((g, i) => checkModel({ parts: g.parts }, `kit.gear[${i}] (${g.bone})`, errors));
+    if (k.hold !== undefined && k.hold !== 'equipment' && k.hold !== 'ball') errors.push(`kit.hold must be 'equipment' or 'ball'`);
+    if (k.hold === 'ball' && k.throwStyle === 'kick') errors.push(`kit.hold 'ball' needs a hand throw style, not 'kick'`);
   }
   for (const [k, v] of Object.entries(s.arena)) {
     if (!HEX.test(v)) errors.push(`arena.${k}: bad color ${v}`);

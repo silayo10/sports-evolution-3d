@@ -135,8 +135,6 @@ export class Hud {
   private readonly bossBar: HTMLElement;
   private readonly bossFill: HTMLElement;
   private readonly bossName: HTMLElement;
-  private readonly clock: HTMLElement;
-  private readonly clockValue: HTMLElement;
   private readonly offer: HTMLElement;
   private readonly flyers: HTMLElement[] = [];
   private flyCursor = 0;
@@ -161,7 +159,6 @@ export class Hud {
       <button class="ad-tier" id="ad-tier"><span class="ad-play">▶</span><b>FREE</b><span>TIER UP</span></button>
       <div class="boss-bar" id="boss-bar"><div class="boss-name" id="boss-name"></div>
         <div class="boss-track"><div class="boss-fill" id="boss-fill"></div></div></div>
-      <div class="shot-clock" id="shot-clock"><span>SHOT CLOCK</span><b id="clock-value">12</b></div>
       <div class="hud-top">
         <div class="hud-pill" id="hud-progress-label">0 m</div>
         <div class="hud-progress"><div id="hud-progress"></div><i id="hud-best"></i></div>
@@ -199,8 +196,6 @@ export class Hud {
     this.bossBar = q('boss-bar');
     this.bossFill = q('boss-fill');
     this.bossName = q('boss-name');
-    this.clock = q('shot-clock');
-    this.clockValue = q('clock-value');
     this.offer = q('offer');
     this.soundBtn = q('btn-sound') as HTMLButtonElement;
     this.hapticsBtn = q('btn-haptics') as HTMLButtonElement;
@@ -293,15 +288,7 @@ export class Hud {
     this.bossBar.classList.remove('visible');
   }
 
-  /** Shot clock: null hides it. Turns red and pulses in the last 3 seconds. */
-  setClock(seconds: number | null): void {
-    this.clock.classList.toggle('visible', seconds !== null);
-    if (seconds === null) return;
-    const s = Math.max(0, seconds);
-    const text = s < 10 ? s.toFixed(1) : String(Math.ceil(s));
-    if (this.clockValue.textContent !== text) this.clockValue.textContent = text;
-    this.clock.classList.toggle('warn', s <= 3);
-  }
+
 
   /** Top progress: runway shows metres, the smash zone shows % complete. `best` marks the record. */
   setProgress(label: string, frac: number, best: number): void {
@@ -359,23 +346,19 @@ export class Hud {
     }
   }
 
-  /** "Shot clock expired" continue offer (rewarded ad). `seconds` is the auto-decline countdown. */
-  showExtraTimeOffer(seconds: number, extra: number, onWatch: () => void, onDecline: () => void): void {
+  /** Crash continue offer (rewarded ad). No countdown: the player decides. */
+  showReviveOffer(rows: number, boss: boolean, onWatch: () => void, onDecline: () => void): void {
+    const what = boss ? 'Push the boss back' : `Smash the next ${rows} rows`;
     this.offer.innerHTML = `
       <div class="offer-card">
-        <div class="offer-title">TIME'S UP!</div>
-        <div class="offer-sub">Keep smashing?</div>
-        <button class="offer-watch"><span class="ad-play">▶</span> +${extra} SECONDS</button>
-        <button class="offer-no">NO THANKS <span id="offer-count">${seconds}</span></button>
+        <div class="offer-title">CRASH!</div>
+        <div class="offer-sub">${what} and keep going?</div>
+        <button class="offer-watch"><span class="ad-play">▶</span> REVIVE</button>
+        <button class="offer-no">NO THANKS</button>
       </div>`;
     this.offer.className = 'offer visible';
     this.offer.querySelector('.offer-watch')!.addEventListener('click', onWatch, { once: true });
     this.offer.querySelector('.offer-no')!.addEventListener('click', onDecline, { once: true });
-  }
-
-  setOfferCountdown(seconds: number): void {
-    const el = this.offer.querySelector('#offer-count');
-    if (el) el.textContent = String(Math.ceil(seconds));
   }
 
   hideOffer(): void {

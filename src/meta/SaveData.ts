@@ -90,6 +90,13 @@ export function legacyUpgradeRefund(up: Record<string, unknown> | undefined): nu
   );
 }
 
+/** Coins spent on the retired v3 Shot Clock upgrade (the shot clock was removed; the run ends on a crash). */
+export function shotClockRefund(level: unknown): number {
+  let t = 0;
+  for (let l = 0; l < int(level, 0, 12); l++) t += Math.round(60 * Math.pow(1.4, l));
+  return t;
+}
+
 export function worldProgress(s: SaveState, sportId: string): WorldProgress {
   return s.worlds[sportId] ?? { bestDepth: 0, cleared: false, runs: 0 };
 }
@@ -129,6 +136,8 @@ export function loadSave(storage: KV | null = defaultStorage()): SaveState {
     }
     s.gems = int(raw.gems, 0, 1e12);
     for (const u of UPGRADES) s.upgrades[u.id] = int(raw.upgrades?.[u.id], 0, u.max);
+    // Dropped from the save once rewritten, so the refund is paid exactly once.
+    s.coins += shotClockRefund(raw.upgrades?.shotClock);
     if (typeof raw.world === 'string' && ID.test(raw.world)) s.world = raw.world;
     if (raw.worlds && typeof raw.worlds === 'object') {
       for (const [id, p] of Object.entries(raw.worlds as Record<string, Partial<WorldProgress>>)) {

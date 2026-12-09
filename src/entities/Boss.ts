@@ -18,7 +18,9 @@ export class Boss {
   private readonly model: THREE.Group;
   readonly maxHp: number;
   hp: number;
-  readonly z: number;
+  /** Current centre z (the boss marches toward the hero during the fight). */
+  z: number;
+  readonly startZ: number;
   readonly baseY: number;
   readonly halfWidth: number;
   readonly halfDepth: number;
@@ -31,7 +33,7 @@ export class Boss {
 
   constructor(cfg: BossConfig, z: number, baseY: number, hp: number) {
     this.hp = this.maxHp = hp;
-    this.z = z;
+    this.z = this.startZ = z;
     this.baseY = baseY;
     this.colors = [...new Set(cfg.model.parts.map((p) => p.color))];
     this.model = buildModel(cfg.model);
@@ -55,6 +57,18 @@ export class Boss {
 
   get frontZ(): number {
     return this.z + this.halfDepth;
+  }
+
+  /** Stomp `dz` metres toward the hero (+Z). */
+  march(dz: number): void {
+    this.z += dz;
+    this.root.position.z = this.z;
+  }
+
+  /** Back to the starting spot (rewarded revive after the boss reached the hero). */
+  pushBack(): void {
+    this.z = this.startZ;
+    this.root.position.z = this.z;
   }
 
   /** Returns true when this hit is the killing blow. */

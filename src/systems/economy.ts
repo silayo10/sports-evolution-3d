@@ -8,8 +8,8 @@
  * Coin multiplier per world (index = world). Calibrated so a no-ads player needs ~12 runs for World 1,
  * +2 runs per world after that. Re-run the calibration (see CLAUDE.md) after changing upgrades or boards.
  */
-export const WORLD_COIN_TABLE: number[] = [1.484,10.75,82.59,6377,829700,138600000,13960000000,2459000000000,345400000000000,43580000000000000,5964000000000000000];
-const COIN_TAIL = 14;
+export const WORLD_COIN_TABLE: number[] = [0.9014,3.89,14.23,41.43,561.7,11230,170000,4564000,82020000,1487000000,30390000000];
+const COIN_TAIL = 20;
 
 export function worldCoinScale(world: number): number {
   const t = WORLD_COIN_TABLE;

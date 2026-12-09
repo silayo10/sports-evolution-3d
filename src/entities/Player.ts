@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ArenaTheme, TierConfig } from '../config/types';
+import type { ArenaTheme, ModelSpec, TierConfig } from '../config/types';
 import type { ResolvedJersey } from '../config/jerseys';
 import { buildModel } from '../render/ModelBuilder';
 import { TRACK_HALF_WIDTH } from '../world/Track';
@@ -8,6 +8,10 @@ import { ProceduralVisual, type AthleteVisual } from './AthleteVisual';
 
 const LIMIT = TRACK_HALF_WIDTH - 0.6;
 const SWAP_TIME = 0.5;
+/** Hand-held balls are drawn smaller than the (deliberately chunky) thrown ones. */
+const HELD_SCALE = 0.45;
+/** Hand-thrown balls fly no higher than this above the feet (the release point is over the head). */
+const MAX_LAUNCH_Y = 1.7;
 
 function elasticOut(t: number): number {
   if (t >= 1) return 1;
@@ -16,6 +20,8 @@ function elasticOut(t: number): number {
 
 /**
  * The hero: movement, launcher (swap animation + recoil) and squash-and-stretch.
+ * With `holdsBall` (kit.hold = 'ball') there is no launcher: the current ball sits in the throwing hand,
+ * disappears at release and comes back with the next wind-up.
  * What the athlete looks like is an AthleteVisual (rigged character, or the procedural fallback).
  */
 export class Player {
@@ -34,7 +40,9 @@ export class Player {
   private squashV = 0;
   private readonly tmp = new THREE.Vector3();
 
-  constructor(theme: ArenaTheme, visual?: AthleteVisual) {
+  private ballInHand = true;
+
+  constructor(theme: ArenaTheme, visual?: AthleteVisual, readonly holdsBall = false) {
     this.visual = visual ?? new ProceduralVisual(theme);
     this.body.add(this.visual.object);
     this.mount.position.set(...MOUNT);
@@ -49,18 +57,31 @@ export class Player {
     this.root.add(shadow, this.body);
   }
 
-  /** Swap the held equipment. `animate` plays the shrink-out / elastic pop-in transform. */
-  setTier(tier: TierConfig, animate = false): void {
+  /**
+   * Swap the held equipment (or, for hand throwers, the ball in hand: pass the skinned projectile spec).
+   * `animate` plays the shrink-out / elastic pop-in transform.
+   */
+  setTier(tier: TierConfig, animate = false, ball?: ModelSpec): void {
     if (this.oldLauncher) this.mount.remove(this.oldLauncher);
     this.oldLauncher = null;
     if (this.launcher) {
       if (animate) this.oldLauncher = this.launcher;
       else this.mount.remove(this.launcher);
     }
-    const next = buildModel(tier.equipment);
-    next.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(next);
-    this.muzzle.position.set(0, 0.05, box.min.z - 0.2);
+    let next: THREE.Group;
+    if (this.holdsBall) {
+      next = new THREE.Group();
+      const held = buildModel(ball ?? tier.projectile);
+      held.scale.setScalar(HELD_SCALE);
+      held.rotation.x = -0.5; // nose tipped up, like a QB's grip
+      next.add(held);
+      this.muzzle.position.set(0, 0, 0);
+    } else {
+      next = buildModel(tier.equipment);
+      next.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(next);
+      this.muzzle.position.set(0, 0.05, box.min.z - 0.2);
+    }
     this.mount.add(next);
     this.launcher = next;
     this.swapT = animate ? 0 : 1;
@@ -81,9 +102,23 @@ export class Player {
     return out.copy(this.mount.position).add(this.muzzle.position);
   }
 
+  /** Where the next throw leaves from, in world space. */
+  launchPoint(out: THREE.Vector3): THREE.Vector3 {
+    this.muzzle.getWorldPosition(out);
+    if (this.holdsBall) out.y = Math.min(out.y, this.root.position.y + MAX_LAUNCH_Y);
+    return out;
+  }
+
+  /** Hand throwers: the ball comes back into the hand and the throw motion starts (release in `lead` s). */
+  windup(lead: number): void {
+    this.ballInHand = true;
+    this.visual.windup(lead);
+  }
+
   /** Kick the launcher back + squash it for shot feedback, and play the throw motion. */
   kick(): void {
     this.recoil = 1;
+    if (this.holdsBall) this.ballInHand = false;
     this.visual.onThrow();
   }
 
@@ -115,7 +150,8 @@ export class Player {
 
     this.visual.update(dt, forwardSpeed);
     this.body.rotation.z += (-this.vx * 0.03 - this.body.rotation.z) * Math.min(1, dt * 10);
-    if (this.visual.mountPosition(this.tmp, this.root)) this.mount.position.copy(this.tmp);
+    if (this.holdsBall && this.visual.handPosition(this.tmp, this.root)) this.mount.position.copy(this.tmp);
+    else if (!this.holdsBall && this.visual.mountPosition(this.tmp, this.root)) this.mount.position.copy(this.tmp);
     else this.mount.position.set(...MOUNT);
 
     // Damped spring squash
@@ -138,7 +174,10 @@ export class Player {
 
     // Recoil: push back + squash, spring forward
     this.recoil = Math.max(0, this.recoil - dt * 10);
-    if (this.launcher) {
+    if (this.launcher && this.holdsBall) {
+      this.launcher.visible = this.ballInHand;
+      this.launcher.scale.setScalar(elasticOut(this.swapT));
+    } else if (this.launcher) {
       const r = this.recoil;
       const grow = elasticOut(this.swapT);
       this.launcher.position.z = r * 0.18;

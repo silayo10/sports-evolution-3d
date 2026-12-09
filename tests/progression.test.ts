@@ -3,7 +3,9 @@ import { boardFor } from '../src/config/worlds';
 import { SPORTS } from '../src/config/sportsConfig';
 import { TARGET_RUNS, freshLevels, simulateCampaign, simulateRun } from '../src/sim/progression';
 import { WORLD_COIN_TABLE } from '../src/systems/economy';
-import { LANES, ZONE_ROWS, bossHp, depthFraction, rowHp, ZONE_START, ZONE_LEN } from '../src/systems/smashZone';
+import {
+  LANES, RUNWAY_SPEED, ZONE_ROWS, ZONE_SPEED, arrivalTime, bossHp, depthFraction, rowAt, rowContact, rowHp, ZONE_START, ZONE_LEN,
+} from '../src/systems/smashZone';
 
 /**
  * Locks in "slow" progression. If this fails after a balance change, re-run calibrateCoinTable()
@@ -64,5 +66,24 @@ describe('boards', () => {
     expect(depthFraction(ZONE_START - 5)).toBe(0);
     expect(depthFraction(ZONE_START + ZONE_LEN / 2)).toBeCloseTo(0.5);
     expect(depthFraction(ZONE_START + ZONE_LEN + 50)).toBe(1);
+  });
+});
+
+describe('no-stop smash zone', () => {
+  it('times the run: runway speed up to the zone, zone speed inside it', () => {
+    expect(arrivalTime(170, 180)).toBeCloseTo(10 / RUNWAY_SPEED);
+    expect(arrivalTime(170, 192)).toBeCloseTo(10 / RUNWAY_SPEED + 12 / ZONE_SPEED);
+  });
+  it('touches a row just before its blocks', () => {
+    expect(rowContact(0)).toBeLessThan(rowAt(0));
+    expect(rowContact(1) - rowContact(0)).toBeCloseTo(rowAt(1) - rowAt(0));
+  });
+  it('a weak hero crashes early, a strong one reaches and beats the boss', () => {
+    const weak = simulateRun(boardFor(1), freshLevels());
+    expect(weak.cleared).toBe(false);
+    expect(weak.depth).toBeLessThan(0.2);
+    const strong = simulateRun(boardFor(0), { ...freshLevels(), power: 60 });
+    expect(strong.depth).toBe(1);
+    expect(strong.cleared).toBe(true);
   });
 });

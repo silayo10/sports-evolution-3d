@@ -51,7 +51,7 @@ const cap = (crown: string, brim: string): KitConfig['gear'][number] => ({
 export const KITS: Record<string, KitConfig> = {
   football: {
     body: 'm', build: { width: 1.12, height: 1.02 }, hair: 'buzzed', hairColor: '#2b1d14', skin: 'dark', hideHair: true, shorts: 'pants', pattern: 'stripes',
-    socks: '#ffffff', shoes: '#20232e', throwStyle: 'overhand',
+    socks: '#ffffff', shoes: '#20232e', throwStyle: 'overhand', hold: 'ball',
     gear: [
       helmet('#d62828', '#c0c0c0'),
       ...gloves('#20232e'),

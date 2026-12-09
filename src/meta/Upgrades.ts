@@ -1,5 +1,5 @@
 /** Pure upgrade definitions: costs, caps and effects. Tuned with src/sim/progression.ts. */
-export type UpgradeId = 'power' | 'fireRate' | 'multishot' | 'shotClock' | 'income' | 'startTier';
+export type UpgradeId = 'power' | 'fireRate' | 'multishot' | 'income' | 'startTier';
 
 export interface UpgradeDef {
   id: UpgradeId;
@@ -24,7 +24,6 @@ export const UPGRADES: UpgradeDef[] = [
   { id: 'power', name: 'Power', max: 999, cost: exp(POWER_COST, POWER_COST_GROWTH), effect: (l) => `×${fmtMult(powerMultiplier(l))}` },
   { id: 'fireRate', name: 'Fire Rate', max: 20, cost: exp(40, 1.3), effect: (l) => `+${fireRateBonus(l).toFixed(2)}/s` },
   { id: 'multishot', name: 'Multishot', max: 6, cost: exp(150, 2.2), effect: (l) => `${startingBalls(l)} ball${l ? 's' : ''}` },
-  { id: 'shotClock', name: 'Shot Clock', max: 12, cost: exp(60, 1.4), effect: (l) => `+${shotClockBonus(l)}s` },
   { id: 'income', name: 'Income', max: 20, cost: exp(100, 1.4), effect: (l) => `×${incomeMultiplier(l).toFixed(1)}` },
   { id: 'startTier', name: 'Starting Tier', max: 4, cost: (l) => START_TIER_COSTS[l], effect: (l) => `Tier ${l + 1}` },
 ];
@@ -42,5 +41,4 @@ export function upgradeCost(id: UpgradeId, level: number): number | null {
 export const powerMultiplier = (level: number): number => Math.pow(POWER_STEP, level);
 export const fireRateBonus = (level: number): number => level * 0.25;
 export const startingBalls = (level: number): number => 1 + level;
-export const shotClockBonus = (level: number): number => level;
 export const incomeMultiplier = (level: number): number => 1 + level * 0.1;

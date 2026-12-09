@@ -15,7 +15,11 @@ export interface AthleteVisual {
   readonly object: THREE.Object3D;
   /** Launcher mount for this frame in `root`-local space; false = use the default MOUNT. */
   mountPosition(out: THREE.Vector3, root: THREE.Object3D): boolean;
+  /** Exact throwing-hand position in `root` space (hand-held balls). False if there is no hand bone. */
+  handPosition(out: THREE.Vector3, root: THREE.Object3D): boolean;
   update(dt: number, speed: number): void;
+  /** Hand-thrown balls: start the throw so the release lands `lead` seconds from now. */
+  windup(lead: number): void;
   onThrow(): void;
   celebrate(win: boolean): void;
   stumble(): void;
@@ -50,6 +54,12 @@ export class ProceduralVisual implements AthleteVisual {
     this.object.add(this.torso, this.pads, part(new THREE.SphereGeometry(0.27, 16, 12), '#f1c27d', 0, 1.82));
     this.object.add(part(new THREE.CapsuleGeometry(0.1, 0.4, 4, 8), theme.accent, -0.45, 1.15));
   }
+
+  handPosition(): boolean {
+    return false;
+  }
+
+  windup(): void {}
 
   mountPosition(): boolean {
     return false;
@@ -87,6 +97,11 @@ const THROW_CLIP: Record<ThrowStyle, string | null> = {
 const UPPER = /^(spine_02|spine_03|neck_01|Head|clavicle_[lr]|upperarm_[lr]|lowerarm_[lr]|hand_[lr])\./;
 /** Seconds one throw animation takes on screen (clips are sped up to fit). */
 const THROW_TIME = 0.55;
+/**
+ * Where in each clip the ball leaves the hand (0..1), measured by sampling hand_r over the clip:
+ * OverhandThrow winds up (hand back + up) until ~0.2, passes over the head at 0.25, follows through by 0.3.
+ */
+const RELEASE_FRAC: Partial<Record<ThrowStyle, number>> = { overhand: 0.25 };
 /** The athlete model is 1.81 m; scale up to match the camera framing tuned for the old 2 m rig. */
 const ATHLETE_SCALE = 1.1;
 
@@ -104,6 +119,13 @@ export class RiggedVisual implements AthleteVisual {
   private readonly numberMat: THREE.MeshBasicMaterial;
   private readonly actions: Record<'idle' | 'run' | 'sprint' | 'dance' | 'hit', THREE.AnimationAction | null>;
   private throwAction: THREE.AnimationAction | null = null;
+  /** Hand-held ball: two copies of the throw so back-to-back throws cross-fade instead of snapping. */
+  private readonly handThrows: THREE.AnimationAction[] = [];
+  private handIdx = 0;
+  private handFade = 1;
+  private handFadeTime = 0.08;
+  private readonly holdBall: boolean;
+  private readonly releaseFrac: number;
   private current: THREE.AnimationAction | null = null;
   private throwT = 1;
   private kickT = 1;
@@ -116,6 +138,8 @@ export class RiggedVisual implements AthleteVisual {
   constructor(assets: CharacterAssets, sport: SportConfig, jersey: ResolvedJersey) {
     const kit = sport.kit;
     this.throwStyle = kit.throwStyle;
+    this.holdBall = kit.hold === 'ball';
+    this.releaseFrac = RELEASE_FRAC[kit.throwStyle] ?? 0.3;
     const model = cloneSkinned(assets.bodies[kit.body].scene) as THREE.Group;
     const container = new THREE.Group();
     container.rotation.y = Math.PI; // glTF faces +Z; the game faces −Z
@@ -209,6 +233,13 @@ export class RiggedVisual implements AthleteVisual {
       this.throwAction = this.mixer.clipAction(upper);
       this.throwAction.setLoop(THREE.LoopOnce, 1);
       this.throwAction.timeScale = throwClip.duration / THROW_TIME;
+      if (this.holdBall) {
+        for (const c of [upper, upper.clone()]) {
+          const a = this.mixer.clipAction(c);
+          a.setLoop(THREE.LoopOnce, 1);
+          this.handThrows.push(a);
+        }
+      }
     }
     this.play(this.actions.idle);
   }
@@ -277,8 +308,34 @@ export class RiggedVisual implements AthleteVisual {
     return true;
   }
 
+  handPosition(out: THREE.Vector3, root: THREE.Object3D): boolean {
+    const hand = this.bones.get('hand_r');
+    if (!hand) return false;
+    hand.getWorldPosition(out);
+    root.worldToLocal(out);
+    return true;
+  }
+
+  windup(lead: number): void {
+    if (this.handThrows.length < 2 || lead <= 0) return;
+    const prev = this.handThrows[this.handIdx];
+    this.handIdx ^= 1;
+    const next = this.handThrows[this.handIdx];
+    const clip = next.getClip();
+    next.reset();
+    next.timeScale = (this.releaseFrac * clip.duration) / lead;
+    next.setEffectiveWeight(0).play();
+    this.handFade = prev.isRunning() ? 0 : 0.999;
+    this.handFadeTime = Math.min(0.08, lead * 0.5);
+  }
+
   update(dt: number, speed: number): void {
     const { idle, run, sprint } = this.actions;
+    if (this.handThrows.length === 2 && this.handFade < 1) {
+      this.handFade = Math.min(1, this.handFade + dt / this.handFadeTime);
+      this.handThrows[this.handIdx].setEffectiveWeight(3 * this.handFade);
+      this.handThrows[this.handIdx ^ 1].setEffectiveWeight(3 * (1 - this.handFade));
+    }
     if (this.current !== this.actions.dance && this.current !== this.actions.hit) {
       if (speed > 9) this.play(sprint ?? run);
       else if (speed > 0.5) this.play(run);
@@ -296,6 +353,7 @@ export class RiggedVisual implements AthleteVisual {
   }
 
   onThrow(): void {
+    if (this.holdBall && this.handThrows.length) return; // the motion started at windup()
     if (this.throwT < 0.8) return; // don't restart mid-throw; balls keep flying at the real fire rate
     this.throwT = 0;
     if (this.throwStyle === 'kick') {

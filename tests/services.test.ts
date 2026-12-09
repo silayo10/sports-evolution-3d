@@ -23,7 +23,7 @@ describe('audio', () => {
     expect(() => {
       a.unlock();
       a.shoot('crack', 4); a.gate(true); a.gate(false); a.tierUp(); a.tick(); a.crit(); a.shatter();
-      a.coin(); a.oof(); a.whistle(); a.roar(); a.bossHit(); a.clockTick(true); a.buzzer(); a.portal(); a.knockout(); a.buy(); a.click();
+      a.coin(); a.oof(); a.whistle(); a.roar(); a.bossHit(); a.buzzer(); a.portal(); a.knockout(); a.buy(); a.click();
       a.setEngine(1); a.setCrowd(1); a.setEnabled(false);
     }).not.toThrow();
     expect(a.unlocked).toBe(false);

@@ -45,7 +45,7 @@ export const HIT_SOUNDS: HitSound[] = ['thud', 'crack', 'bounce', 'pock', 'clack
 export interface TierConfig {
   /** Display name, e.g. "Nerf Foam Football". */
   projectileName: string;
-  /** Display name, e.g. "Backyard Foam Launcher". */
+  /** Display name, e.g. "Wooden Bat". */
   equipmentName: string;
   equipment: ModelSpec;
   projectile: ModelSpec;
@@ -123,6 +123,12 @@ export interface KitConfig {
   shoes: string;
   gear: GearPiece[];
   throwStyle: ThrowStyle;
+  /**
+   * What the hero holds: 'equipment' (default) shows the tier's equipment model as a launcher/bat/stick;
+   * 'ball' throws by hand — the current ball sits in the throwing hand and leaves it at the throw's release
+   * frame (the tier's `equipment` model is not drawn; `equipmentName` still names the tier).
+   */
+  hold?: 'equipment' | 'ball';
 }
 
 export type JerseyPattern = 'solid' | 'hoops' | 'stripes' | 'pinstripes' | 'sash' | 'yoke' | 'halves' | 'gradient';

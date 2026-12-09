@@ -16,6 +16,13 @@ export class FireSystem {
   shotsFired = 0;
   /** Called once per throw (sound + throw animation hook). */
   onVolley: (() => void) | null = null;
+  /**
+   * Hand throwers: seconds of wind-up before each release for a fire rate (0 = none). `onWindup(lead)` fires
+   * that long before every volley, so the arm is coming over the top exactly when the balls leave.
+   */
+  windupLead: ((fireRate: number) => number) | null = null;
+  onWindup: ((lead: number) => void) | null = null;
+  private wound = false;
 
   constructor(
     private readonly player: Player,
@@ -34,13 +41,19 @@ export class FireSystem {
     while (this.cooldown <= 0) {
       this.cooldown += 1 / fireRate;
       this.volley(forwardSpeed, balls, power);
+      this.wound = false;
+    }
+    const lead = this.windupLead?.(fireRate) ?? 0;
+    if (lead > 0 && !this.wound && this.cooldown <= lead) {
+      this.wound = true;
+      this.onWindup?.(this.cooldown);
     }
   }
 
   private volley(forwardSpeed: number, balls: number, power: number): void {
     const k = Math.max(1, Math.min(balls, MAX_FAN));
     const damage = (this.tier.damage * power * balls) / k;
-    this.player.muzzle.getWorldPosition(tmp);
+    this.player.launchPoint(tmp);
     this.player.kick();
     this.onVolley?.();
     const mid = (k - 1) / 2;

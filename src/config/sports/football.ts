@@ -27,7 +27,7 @@ export const football: SportConfig = {
     // ── Tier 1 ─────────────────────────────────────────────
     {
       projectileName: 'Nerf Foam Football',
-      equipmentName: 'Backyard Foam Launcher',
+      equipmentName: 'Backyard Arm',
       fireRate: 3,
       damage: 1,
       projectileSpeed: 30,
@@ -51,7 +51,7 @@ export const football: SportConfig = {
     // ── Tier 2 ─────────────────────────────────────────────
     {
       projectileName: 'Junior Leather Football',
-      equipmentName: 'Youth Practice Arm',
+      equipmentName: 'Varsity Arm',
       fireRate: 4,
       damage: 2,
       projectileSpeed: 34,
@@ -76,7 +76,7 @@ export const football: SportConfig = {
     // ── Tier 3 ─────────────────────────────────────────────
     {
       projectileName: 'Vortex Whistling Football',
-      equipmentName: 'High-Velocity Spiral Launcher',
+      equipmentName: 'Spiral Specialist',
       fireRate: 5,
       damage: 4,
       projectileSpeed: 40,
@@ -105,7 +105,7 @@ export const football: SportConfig = {
     // ── Tier 4 ─────────────────────────────────────────────
     {
       projectileName: 'Official Pro Football',
-      equipmentName: 'Pro Quarterback Rig',
+      equipmentName: 'Pro Quarterback',
       fireRate: 6,
       damage: 7,
       projectileSpeed: 44,
@@ -134,7 +134,7 @@ export const football: SportConfig = {
     // ── Tier 5 ─────────────────────────────────────────────
     {
       projectileName: 'Jet-Powered Rocket Football',
-      equipmentName: 'Cyber-Gridiron Cannon',
+      equipmentName: 'Cyber-Gridiron Cannon Arm',
       fireRate: 8,
       damage: 12,
       projectileSpeed: 50,
