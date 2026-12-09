@@ -58,7 +58,8 @@ src/
                      socks/shoes generated from the body mesh + pattern shader + number decal),
                      CanvasLabel.ts (outlined text on a plane, auto-shrunk to fit: HP counters, zone + flag labels),
                      InstancedModel.ts (many copies of a ModelSpec, 2 draw calls/part), CameraRig.ts (follow, zoom, shake),
-                     ArmIK.ts (two-bone arm IK on top of the mixer: jump shot, ball held up)
+                     ArmIK.ts (two-bone arm IK on top of the mixer: jump shot, ball held up), Quality.ts (graphics levels,
+                     auto step-down, shadow casters), Glow.ts (additive billboard halos: energy balls, portal)
   input/             DragInput.ts (pointer events → lateral target; pure dragToLateral())
   world/             Track.ts (recycled raised track strip, TRACK_RISE), Scenery.ts (per-sport sky dome, ground, water,
                      instanced edge segments + props, follows the player), Arena.ts (sky, fog, lights), FinishLine.ts (zone
@@ -79,7 +80,8 @@ src/
                      applySkin), daily.ts (seeded daily challenge, gem rewards)
   services/          AudioService.ts (Web Audio synth SFX + engine/crowd loops), HapticsService.ts (@capacitor/haptics
                      behind an injectable backend), AdService.ts (rewarded-ad interface, MockAdService + DOM UI,
-                     createAdService() = the one swap point for AdMob/AppLovin), throttle.ts
+                     createAdService() = the one swap point for AdMob/AppLovin), song.ts (pure seeded per-world
+                     song: tempo/key/mode/progression/bass/lead/drums), throttle.ts
   fx/                Particles.ts (one instanced burst mesh), Trails.ts (additive ribbon streaks), PopupText.ts (DOM floating text)
   config/            types.ts (schema), sportsConfig.ts (registry of 11), validate.ts, sports/<id>.ts (one per sport),
                      sports/parts.ts (model builders + makeTiers stat curve), kits.ts (per-sport athlete: body, build,
@@ -88,7 +90,8 @@ src/
                      worlds.ts (boardFor(world): seeded runway gates, warm-up blocks, 30 zone rows), random.ts
   ui/                Hud.ts (coins, gems, world, progress + best marker, gauge, tier card, balls badge, boss
                      bar, banner, flash, +3 balls ad buttons, tabbed menu: Upgrades / Worlds / Skins + daily card,
-                     results with Retry / Upgrade / Next World), format.ts (12.3K … 4.5Qa)
+                     results with Retry / Upgrade / Next World + reveal sequence, world map, boss card, portal wipe),
+                     icons.ts (inline SVG icon set), format.ts (12.3K … 4.5Qa)
 public/models/        athlete_m/f.glb, hair_*.glb, anims_1/2.glb, skin_*_light.jpg (≈1.1 MB, generated), CREDITS.md
 scripts/             build-characters.mjs (glTF-Transform + meshopt + sharp asset pipeline)
 tests/               Vitest: config schema + DPS balance (all sports), gate math, evolution, boards, economy, upgrades,
@@ -123,8 +126,16 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
   and on instanced crowd meshes.
 - `buildModel(spec)` already applies both — prefer defining models as `ModelSpec` data over hand-building meshes.
 - Palette: saturated, high-contrast. Glowing parts (`emissive: true`) only for energy/fire/plasma tiers.
-- Lighting: one `HemisphereLight` + one `DirectionalLight` that follows the player; fog matches sky color. No shadows
-  (blob shadow circle under characters instead) — keeps mobile GPUs happy.
+- Lighting: one `HemisphereLight` + one `DirectionalLight` that follows the player; fog matches sky color.
+- **Graphics levels** (`render/Quality.ts`, `Game.setGfx`, saved in `save.settings.gfx`): 2 = a 1024 shadow map that
+  follows the hero (hero, boss, blocks cast via `castShadows` / `InstancedModel.setShadow`; track + ground receive) +
+  cel rim light (`toonRim`, shared uniform injected by `withRim` into every toon material) + glows; 1 = no shadows
+  (blob under the hero); 0 = also no rim/glows, pixel ratio 1. While running below `MIN_FPS` (45) over 3 s windows the
+  game steps down one level and remembers it. Budget at level 2: ≤ ~190k triangles / ~400 draw calls per world.
+- **Glow** instead of bloom: `GlowSprites` (instanced additive billboards, one draw call) on tier 4–5 balls in their
+  trail color + a pulsing halo behind the portal. Full-screen bloom would light up every white line and jersey.
+- **Fonts:** Lilita One (display, one weight — `font-synthesis: none`, never fake-bold) + Nunito 800/900 for small print,
+  self-hosted via `@fontsource` (OFL, bundled ~44 KB). `main.ts` waits for them (max 3 s) so canvas HP labels use them.
 
 ## Gameplay rules
 - **Worlds:** one per sport, in `SPORTS` order. World i unlocks when world i−1's boss is knocked out
@@ -152,6 +163,9 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
 - **Gates** (`gateMath.ts`): `add`/`mul`/`div` change **balls**, `power` ±%, `rate` ±shots/s, `xp`, `tech`. Shooting
   growable gates grows them up to `GROWTH_CAP` (red can flip blue); `mul` splits projectiles. The player normally arrives
   with their chosen gate at its cap — the simulator assumes this (measured in the browser).
+- **Boss intro:** reaching `PLANT_AT` plays `INTRO_TIME` (1.8 s, real time, gameplay holds, shots in flight cleared):
+  `CameraRig.setFocus` swings to the boss, `Hud.showBossCard` slams in "WORLD N BOSS", sting + roar, the boss rears and
+  slams; then `beginBossMarch` hands the camera back and starts the march.
 - **Boss:** after the last row the hero runs `PLANT_GAP` (3 m) into a clear stretch and plants at `PLANT_AT`; the boss
   starts `BOSS_GAP` (19 m) past the zone end, so the fight opens with ~14 m of open field. It marches in (reaches the hero
   after `BOSS_APPROACH` 10 s), rearing back (0.45 s telegraph) and slamming every `BOSS_SLAM_EVERY` 2.5 s for `SLAM_LOSS` (25%) of the balls;
@@ -198,7 +212,16 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
 - **Haptics:** `HapticsService` wraps `@capacitor/haptics` (native Taptic/vibrator; on the web the plugin uses
   `navigator.vibrate`, i.e. Android browsers buzz, iOS Safari is silent). Calls are throttled and can never throw.
   Event map: gate light/medium, tier-up heavy+success, obstacle smash light, runner hit heavy+error, knockout success.
-- **Settings:** `save.settings.{sound,haptics}` with 🔊 / 📳 toggles top-right of the HUD (always visible).
+- **Music:** `services/song.ts` generates one seeded song per world; `AudioService.setMusic(world, layer)` runs a 16th-note
+  lookahead sequencer (25 ms timer, 120 ms ahead): `menu` = bass + chord stabs, `run` = + drums + lead, `boss` = 8%
+  faster, four-on-the-floor, lead an octave up. Music goes through the master gain, so the sound toggle mutes it.
+- **Juice:** block breaks throw chunky debris + a dust ring; the last block of a zone row freezes 50 ms + ROW CLEAR!;
+  crits pop "CRIT! <damage>"; at ≤ 2 balls in the zone a pulsing red vignette + red ball counter (`Hud.setDanger`).
+- **Results reveal** (`Hud.reveal`): title stamps in (thud + roar on a win/new best), depth counts up with ticks while the
+  bar fills, rows slide in, coins count up and fly into the wallet pill; buttons arrive last (no stray-tap skips).
+- **Portal transition:** at `PORTAL_AT − 4` the camera pushes into the portal and `Hud.portalWipe` spins a world-colored
+  swirl to white, then results; NEXT WORLD `fadeFromWhite`s into the new world.
+- **Settings:** `save.settings.{sound,haptics}` with sound / vibration icon toggles top-right of the HUD (always visible).
 - **Ads:** game code only uses `AdService` (`isRewardedReady`, `showRewardedVideo` → `{rewarded, reason}`).
   Placements: `double_coins` (results button; coins are banked first, the ad adds the same total again),
   `free_tier_upgrade` (runway button from 30 m to 20 m before the zone, once per run *when rewarded*; skipping keeps the
@@ -331,9 +354,15 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [x] 27 instanced low-poly props, seeded per world (goalposts, floodlights, city blocks, pines, palms, umbrellas…)
 - [x] Cube crowd/stands removed; `lowPoly` ModelSpec flag cut scenery triangles 2–4× (all worlds ≤ ~155k tris)
 
-### Phase 9 — Premium polish
-- [ ] Self-hosted display font, UI restyle (icons, tickers, results reveal, world map), shadows + rim light + bloom with an
-      auto quality setting, portal transition, perf pass on a real phone
+### Phase 9 — Premium polish ✅ (except the real-phone perf pass)
+- [x] Boss intro cinematic (camera focus, name card, sting, roar + slam)
+- [x] Results reveal (stamp, count-up tickers, coin fly, staged buttons)
+- [x] Shadows + cel rim light + glow halos with 3 graphics levels and FPS auto step-down (saved)
+- [x] Self-hosted Lilita One + Nunito, SVG icons, world map
+- [x] Portal transition (camera push, swirl wipe to white, fade into the next world)
+- [x] Juice: chunk debris, row-clear freeze, crit damage numbers, low-balls danger warning
+- [x] Per-world synthesized music (menu / run / boss layers)
+- [ ] Perf pass on a real phone (needs a playtest on device); first-run tutorial (deliberately skipped for now)
 
 ### Playtest fixes (after Phase 8)
 - [x] Smash Zone: no shot clock — running into a block (or being reached by the boss) is a crash; `revive` ad replaces
@@ -350,7 +379,7 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [x] Balls are life: hits smash through and knock balls off (KO at 0 in the zone), boss slams + swats; `revive` ad
       replaced by `bonus_balls` (+3 balls: menu + "& RETRY"); `BASE_ROW_HP` 1200, sim models hits, recalibrated
 
-**Next up:** Phase 9 (premium polish). Also still open: real ad adapter behind `createAdService()`; native projects on a Mac.
+**Next up:** real-phone perf check of Phase 9; first-run tutorial when wanted. Also still open: real ad adapter behind `createAdService()`; native projects on a Mac.
 
 ### Known notes
 - `npm audit` flags `tar` via `@capacitor/cli` (dev-only tooling, not shipped in the game bundle).
