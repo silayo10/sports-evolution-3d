@@ -10,6 +10,10 @@ import { FinishLine } from '../world/FinishLine';
 import { Portal } from '../world/Portal';
 import { BestFlag } from '../world/BestFlag';
 import { Player } from '../entities/Player';
+import { RiggedVisual } from '../entities/AthleteVisual';
+import type { CharacterAssets } from '../render/CharacterAssets';
+import { JERSEYS, resolveJersey } from '../config/jerseys';
+import { jerseySwatch } from '../ui/jerseySwatch';
 import { ProjectilePool, type Projectile } from '../entities/Projectile';
 import type { Gate } from '../entities/Gate';
 import { Boss } from '../entities/Boss';
@@ -30,7 +34,7 @@ import {
   type UpgradeId,
 } from '../meta/Upgrades';
 import { isWorldUnlocked, loadSave, tryBuy, worldProgress, writeSave, type SaveState } from '../meta/SaveData';
-import { applySkin, buyOrEquip, equippedSkin, equippedTrail, isUnlocked, unlockedIds, type CosmeticKind } from '../meta/cosmetics';
+import { applySkin, buyOrEquip, equippedJersey, equippedSkin, equippedTrail, isUnlocked, unlockedIds, type CosmeticKind } from '../meta/cosmetics';
 import { dailyFor, progressAfterRun, todayKey, type DailyChallenge } from '../meta/daily';
 import { BALL_SKINS, TRAIL_SKINS, type Unlock } from '../config/cosmetics';
 import { Particles } from '../fx/Particles';
@@ -122,7 +126,13 @@ export class Game {
   private daily: DailyChallenge;
   private readonly tmp = new THREE.Vector3();
 
-  constructor(canvas: HTMLCanvasElement, frame: HTMLElement, hudRoot: HTMLElement, private readonly sports: SportConfig[]) {
+  /** Jersey being tried on in the store (null = wear the equipped one). */
+  private previewJersey: string | null = null;
+
+  constructor(
+    canvas: HTMLCanvasElement, frame: HTMLElement, hudRoot: HTMLElement, private readonly sports: SportConfig[],
+    private readonly characters: CharacterAssets | null = null,
+  ) {
     this.renderer = new Renderer(canvas, frame);
     this.cameraRig = new CameraRig(this.renderer.camera);
     this.input = new DragInput(frame, TRACK_HALF_WIDTH);
@@ -183,11 +193,16 @@ export class Game {
     this.sport = sport;
     this.arena?.dispose(this.scene);
     this.track?.dispose(this.scene);
-    if (this.player) this.scene.remove(this.player.root);
+    if (this.player) {
+      this.scene.remove(this.player.root);
+      this.player.dispose();
+    }
     this.arena = new Arena(this.scene, sport.arena);
     this.track = new Track(sport.arena);
     this.scene.add(this.track.group);
-    this.player = new Player(sport.arena);
+    const jersey = resolveJersey(equippedJersey(this.save), sport);
+    this.player = new Player(sport.arena, this.characters ? new RiggedVisual(this.characters, sport, jersey) : undefined);
+    this.player.setJersey(jersey);
     this.scene.add(this.player.root);
     const tier = sport.tiers[0];
     this.pool ??= new ProjectilePool(this.scene, tier.projectile);
@@ -306,6 +321,7 @@ export class Game {
     this.audio.setEngine(0);
     this.audio.setCrowd(0.4);
     this.state = 'menu';
+    this.player.visual.celebrate(false); // back to idle
     this.showMenu();
   }
 
@@ -371,6 +387,10 @@ export class Game {
             lockHint: i > 0 ? `Beat ${this.sports[i - 1].name}` : '',
           };
         }),
+        jerseys: JERSEYS.map((j) => {
+          const r = resolveJersey(j, this.sport);
+          return { ...cosmetic('jerseys', j.id, j.name, j.unlock, jerseySwatch(r)), number: r.number, previewing: this.previewJersey === j.id };
+        }),
         skins: BALL_SKINS.map((k) => cosmetic('skins', k.id, k.name, k.unlock,
           `radial-gradient(circle at 35% 35%, #fff 0 8%, ${k.body ?? ball} 30%)`)),
         trails: TRAIL_SKINS.map((t) => cosmetic('trails', t.id, t.name, t.unlock,
@@ -385,14 +405,34 @@ export class Game {
         onTab: (tab) => { this.menuTab = tab; this.audio.click(); this.showMenu(); },
         onWorld: (id) => this.selectWorld(id),
         onCosmetic: (kind, id) => this.equipCosmetic(kind, id),
+        onPreview: (id) => this.tryOnJersey(id),
         onClaim: () => this.claimDaily(),
       },
     );
   }
 
+  /** Store try-on: show a jersey on the hero without buying it. Tapping it again takes it off. */
+  private tryOnJersey(id: string): void {
+    if (this.state !== 'menu') return;
+    this.previewJersey = this.previewJersey === id ? null : id;
+    this.wearJersey();
+    this.player.bounce(0.6);
+    this.audio.click();
+    this.showMenu();
+  }
+
+  private wearJersey(): void {
+    const def = (this.previewJersey && JERSEYS.find((j) => j.id === this.previewJersey)) || equippedJersey(this.save);
+    this.player.setJersey(resolveJersey(def, this.sport));
+  }
+
   private equipCosmetic(kind: CosmeticKind, id: string): void {
     if (this.state !== 'menu' || !buyOrEquip(this.save, kind, id)) return;
     writeSave(this.save);
+    if (kind === 'jerseys') {
+      this.previewJersey = null;
+      this.wearJersey();
+    }
     this.setTier(this.run.tier, false);
     this.audio.buy();
     this.haptics.selection();
@@ -433,6 +473,12 @@ export class Game {
   }
 
   private startRun(): void {
+    this.cameraRig.setShowcase(false);
+    this.player.showLauncher(true);
+    if (this.previewJersey) {
+      this.previewJersey = null; // runs always wear what you own
+      this.wearJersey();
+    }
     this.state = 'run';
     this.pool.clear(); // drop menu preview shots
     this.hud.hideOverlay();
@@ -569,6 +615,7 @@ export class Game {
     this.lastRunTotal = total;
     this.doubled = false;
     this.state = 'results';
+    this.player.visual.celebrate(cleared || depth > prevBest);
     this.hud.setClock(null);
     this.hud.hideBoss();
     this.hud.setAdTier(false);
@@ -890,7 +937,9 @@ export class Game {
     switch (this.state) {
       case 'menu':
         this.player.update(dt, this.input.target, 0);
-        this.fire.update(dt, 0, MENU_FIRE_RATE, 1, 1);
+        this.cameraRig.setShowcase(this.menuTab === 'store');
+        this.player.showLauncher(this.menuTab !== 'store');
+        if (this.menuTab !== 'store') this.fire.update(dt, 0, MENU_FIRE_RATE, 1, 1);
         this.pool.update(dt);
         break;
       case 'run': {

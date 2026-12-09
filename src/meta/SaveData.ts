@@ -30,6 +30,7 @@ export interface SaveState {
   upgrades: Record<UpgradeId, number>;
   skins: { owned: string[]; equipped: string };
   trails: { owned: string[]; equipped: string };
+  jerseys: { owned: string[]; equipped: string };
   stats: Record<StatKey, number>;
   daily: DailyState;
   settings: { sound: boolean; haptics: boolean };
@@ -59,6 +60,7 @@ export function freshSave(): SaveState {
     upgrades: Object.fromEntries(UPGRADES.map((u) => [u.id, 0])) as Record<UpgradeId, number>,
     skins: { owned: ['classic'], equipped: 'classic' },
     trails: { owned: ['tier'], equipped: 'tier' },
+    jerseys: { owned: ['home', 'away'], equipped: 'home' },
     stats: { knockouts: 0, worldsCleared: 0, maxTier: 1, bestBalls: 1, blocksBroken: 0, dailiesDone: 0, runs: 0 },
     daily: { date: '', progress: 0, claimed: false },
     settings: { sound: true, haptics: true },
@@ -108,7 +110,7 @@ export function loadSave(storage: KV | null = defaultStorage()): SaveState {
     const raw = JSON.parse(storage.getItem(SAVE_KEY) ?? 'null') as any;
     if (!raw || typeof raw !== 'object') return s;
     s.coins = num(raw.coins, 0, 1e300);
-    for (const k of ['skins', 'trails'] as const) {
+    for (const k of ['skins', 'trails', 'jerseys'] as const) {
       const owned = new Set([...s[k].owned, ...ids(raw[k]?.owned)]);
       s[k].owned = [...owned];
       const eq = raw[k]?.equipped;

@@ -1,3 +1,4 @@
+import { KITS } from '../kits';
 import type { SportConfig } from '../types';
 
 const HALF_PI = Math.PI / 2;
@@ -8,6 +9,7 @@ export const football: SportConfig = {
   name: 'Football',
   icon: '🏈',
   sound: 'thud',
+  kit: KITS['football'],
   surface: 'turf',
   arena: {
     turf: '#3fae4a',

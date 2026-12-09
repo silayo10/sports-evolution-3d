@@ -12,7 +12,7 @@ export interface UpgradeCard {
   affordable: boolean;
 }
 
-export type MenuTab = 'upgrades' | 'worlds' | 'skins';
+export type MenuTab = 'upgrades' | 'worlds' | 'store';
 
 export interface WorldCard {
   id: string;
@@ -38,6 +38,10 @@ export interface CosmeticCard {
   affordable?: boolean;
   /** Achievement requirement text for locked items. */
   hint?: string;
+  /** Jerseys: number printed on the card. */
+  number?: string;
+  /** Currently being tried on. */
+  previewing?: boolean;
 }
 
 export interface DailyCard {
@@ -60,6 +64,7 @@ export interface MenuView {
   gems: number;
   upgrades: UpgradeCard[];
   worlds: WorldCard[];
+  jerseys: CosmeticCard[];
   skins: CosmeticCard[];
   trails: CosmeticCard[];
   daily: DailyCard;
@@ -69,7 +74,9 @@ export interface MenuHandlers {
   onBuy(id: UpgradeId): void;
   onTab(tab: MenuTab): void;
   onWorld(id: string): void;
-  onCosmetic(kind: 'skins' | 'trails', id: string): void;
+  onCosmetic(kind: 'skins' | 'trails' | 'jerseys', id: string): void;
+  /** Try a jersey on without buying. */
+  onPreview(id: string): void;
   onClaim(): void;
 }
 
@@ -385,7 +392,7 @@ export class Hud {
       : done
         ? `<button class="claim">CLAIM ${GEM}${fmt(d.reward)}</button>`
         : `<span class="daily-reward">${GEM}${fmt(d.reward)}</span>`;
-    const tabs = (['upgrades', 'worlds', 'skins'] as MenuTab[])
+    const tabs = (['upgrades', 'worlds', 'store'] as MenuTab[])
       .map((t) => `<button class="tab ${t === v.tab ? 'on' : ''}" data-tab="${t}">${t.toUpperCase()}</button>`).join('');
     const record = v.cleared ? 'CLEARED ✓' : `BEST ${v.bestPct}%`;
     this.overlay.innerHTML = `
@@ -402,7 +409,7 @@ export class Hud {
         <div class="tabs">${tabs}</div>
         <div class="tab-body">${this.tabBody(v)}</div>
       </div>`;
-    this.overlay.className = 'overlay visible menu';
+    this.overlay.className = `overlay visible menu ${v.tab === 'store' ? 'compact' : ''}`;
     this.root.classList.add('in-menu');
     this.setCoins(v.coins);
     this.setGems(v.gems);
@@ -414,7 +421,11 @@ export class Hud {
     on('[data-tab]', (el) => h.onTab(el.dataset.tab as MenuTab));
     on('button.buy[data-id]', (el) => h.onBuy(el.dataset.id as UpgradeId));
     on('[data-world]', (el) => h.onWorld(el.dataset.world!));
-    on('[data-cosmetic]', (el) => h.onCosmetic(el.dataset.kind as 'skins' | 'trails', el.dataset.cosmetic!));
+    on('[data-cosmetic]', (el) => h.onCosmetic(el.dataset.kind as 'skins' | 'trails' | 'jerseys', el.dataset.cosmetic!));
+    this.overlay.querySelectorAll<HTMLElement>('[data-preview]').forEach((el) => el.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('button')) return; // the buy/equip button handles itself
+      h.onPreview(el.dataset.preview!);
+    }));
     on('button.claim', () => h.onClaim());
   }
 
@@ -427,18 +438,22 @@ export class Hud {
           <span class="sport-icon">${w.locked ? '🔒' : w.icon}</span><span class="sport-name">${w.name}</span>
           <span class="sport-lv">${w.locked ? w.lockHint : w.cleared ? 'CLEARED ✓' : `BEST ${w.bestPct}%`}</span></button>`).join('')}</div>`;
     }
-    if (v.tab === 'skins') {
-      const grid = (kind: 'skins' | 'trails', items: CosmeticCard[]) => `<div class="cos-grid">${items.map((c) => {
+    if (v.tab === 'store') {
+      const grid = (kind: 'skins' | 'trails' | 'jerseys', items: CosmeticCard[]) => `<div class="cos-grid">${items.map((c) => {
         const label = c.state === 'equipped' ? 'EQUIPPED'
           : c.state === 'owned' ? 'EQUIP'
             : c.state === 'buy' ? `${GEM}${fmt(c.cost ?? 0)}` : '🔒';
         const disabled = c.state === 'equipped' || c.state === 'locked' || (c.state === 'buy' && !c.affordable);
-        return `<div class="cos-card ${c.state}">
-          <i class="swatch" style="background:${c.swatch}"></i><span class="cos-name">${c.name}</span>
+        const swatch = kind === 'jerseys'
+          ? `<i class="shirt" style="background:${c.swatch}"><b>${c.number ?? ''}</b></i>`
+          : `<i class="swatch" style="background:${c.swatch}"></i>`;
+        return `<div class="cos-card ${c.state} ${c.previewing ? 'previewing' : ''}" ${kind === 'jerseys' ? `data-preview="${c.id}"` : ''}>
+          ${swatch}<span class="cos-name">${c.name}</span>
           ${c.hint ? `<span class="cos-hint">${c.hint}</span>` : ''}
           <button class="cos-btn" data-kind="${kind}" data-cosmetic="${c.id}" ${disabled ? 'disabled' : ''}>${label}</button></div>`;
       }).join('')}</div>`;
-      return `<div class="cos-head">BALL SKINS</div>${grid('skins', v.skins)}<div class="cos-head">TRAILS</div>${grid('trails', v.trails)}`;
+      return `<div class="cos-head">JERSEYS <small>tap to try on</small></div>${grid('jerseys', v.jerseys)}`
+        + `<div class="cos-head">BALL SKINS</div>${grid('skins', v.skins)}<div class="cos-head">TRAILS</div>${grid('trails', v.trails)}`;
     }
     return `<div class="shop">${v.upgrades.map((u) => {
       const shown = Math.min(u.max, 10);

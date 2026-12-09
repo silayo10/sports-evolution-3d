@@ -1,4 +1,4 @@
-import { HIT_SOUNDS, type ModelSpec, type SportConfig } from './types';
+import { HIT_SOUNDS, JERSEY_PATTERNS, type ModelSpec, type SportConfig } from './types';
 
 const SIZE_ARITY: Record<string, number> = {
   sphere: 1, capsule: 2, cone: 2, box: 3, cylinder: 3, torus: 2,
@@ -20,6 +20,14 @@ export function validateSport(s: SportConfig): string[] {
   const errors: string[] = [];
   if (!s.id || !s.name || !s.icon) errors.push('missing id/name/icon');
   if (!HIT_SOUNDS.includes(s.sound)) errors.push(`bad sound ${s.sound}`);
+  const k = s.kit;
+  if (!k) errors.push('missing kit');
+  else {
+    if (!(k.build.width > 0.7 && k.build.width < 1.4 && k.build.height > 0.8 && k.build.height < 1.25)) errors.push('kit build out of range');
+    if (!JERSEY_PATTERNS.includes(k.pattern)) errors.push(`kit: bad pattern ${k.pattern}`);
+    if (!HEX.test(k.socks) || !HEX.test(k.shoes) || !HEX.test(k.hairColor)) errors.push('kit: bad socks/shoes/hair color');
+    k.gear.forEach((g, i) => checkModel({ parts: g.parts }, `kit.gear[${i}] (${g.bone})`, errors));
+  }
   for (const [k, v] of Object.entries(s.arena)) {
     if (!HEX.test(v)) errors.push(`arena.${k}: bad color ${v}`);
   }

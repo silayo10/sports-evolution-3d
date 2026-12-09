@@ -8,6 +8,12 @@ export class CameraRig {
   private lateral = 0;
   private zoom = 0;
   private zoomTarget = 0;
+  private show = 0;
+  private showTarget = 0;
+  private readonly chasePos = new THREE.Vector3();
+  private readonly chaseLook = new THREE.Vector3();
+  private readonly showPos = new THREE.Vector3();
+  private readonly showLook = new THREE.Vector3();
 
   constructor(private readonly camera: THREE.PerspectiveCamera) {}
 
@@ -21,16 +27,28 @@ export class CameraRig {
     this.zoomTarget = Math.max(0, Math.min(1, z));
   }
 
+  /** Store "showcase": swing around to a front three-quarter view of the athlete. */
+  setShowcase(on: boolean): void {
+    this.showTarget = on ? 1 : 0;
+  }
+
   update(dt: number, target: THREE.Vector3): void {
     this.zoom += (this.zoomTarget - this.zoom) * Math.min(1, dt * 2);
+    this.show += (this.showTarget - this.show) * Math.min(1, dt * 4);
     // Follow only part of the player's lateral motion so the track stays framed.
     this.lateral += (target.x * 0.55 - this.lateral) * Math.min(1, dt * 6);
-    this.camera.position.set(
+    this.chasePos.set(
       this.lateral + this.offset.x,
       target.y + this.offset.y + this.zoom * 2.5,
       target.z + this.offset.z + this.zoom * 3.5,
     );
-    this.camera.lookAt(this.lateral * 0.8 + this.lookAhead.x, target.y + this.lookAhead.y, target.z + this.lookAhead.z);
+    this.chaseLook.set(this.lateral * 0.8 + this.lookAhead.x, target.y + this.lookAhead.y, target.z + this.lookAhead.z);
+    // in front of the athlete (they face −Z), slightly to their left, looking low so they sit in the upper half
+    this.showPos.set(target.x + 1.8, target.y + 1.75, target.z - 5.0);
+    this.showLook.set(target.x + 0.15, target.y + 0.2, target.z);
+    const k = this.show * this.show * (3 - 2 * this.show);
+    this.camera.position.lerpVectors(this.chasePos, this.showPos, k);
+    this.camera.lookAt(this.chaseLook.lerp(this.showLook, k));
     if (this.shake > 0) {
       const s = this.shake * this.shake * 0.35;
       this.camera.position.x += (Math.random() * 2 - 1) * s;

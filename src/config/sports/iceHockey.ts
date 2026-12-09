@@ -1,3 +1,4 @@
+import { KITS } from '../kits';
 import type { ModelPart, SportConfig } from '../types';
 import { C, HP, box, capsule, capsuleZ, cone, coneBack, coneFwd, cyberCannon, cyl, glow, makeTiers, ringFlat, sphere } from './parts';
 
@@ -19,6 +20,7 @@ export const iceHockey: SportConfig = {
   name: 'Ice Hockey',
   icon: '🏒',
   sound: 'clack',
+  kit: KITS['ice-hockey'],
   surface: 'ice',
   arena: {
     turf: '#e8f6ff', turfAlt: '#d6eefc', lines: '#d62828', walls: '#ffffff',

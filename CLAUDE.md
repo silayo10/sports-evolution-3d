@@ -10,7 +10,8 @@ Progression is deliberately slow (many retries + upgrades per world); rewarded a
 
 ## Tech stack
 TypeScript (strict) · Three.js · Vite · Vitest · Capacitor 8 (`core`, `ios`, `android`, `haptics`).
-No physics engine, no external 3D assets: every model is built procedurally from config primitives.
+No physics engine. Athletes are rigged CC0 characters (Quaternius, see `public/models/CREDITS.md`); everything else
+(balls, launchers, gates, blocks, bosses, gear) is built procedurally from config primitives.
 
 ## Commands
 | Command | What it does |
@@ -22,6 +23,7 @@ No physics engine, no external 3D assets: every model is built procedurally from
 | `npm run build` | Typecheck + production web build to `dist/` (base `/sports-evolution-3d/` for Pages) |
 | `npm run preview` | Serve `dist/` at `http://localhost:4173/sports-evolution-3d/` |
 | `npm run build:native` | Build with relative base (`--mode native`) and `cap sync` into ios/android |
+| `node scripts/build-characters.mjs …` | Rebuild `public/models/*.glb` from the CC0 packs (see `public/models/CREDITS.md`) |
 
 Debug handles: `window.__game` and `window.__upgradeCost(id, level)`, e.g. `__game.setTier(4, true)` (animated Tier 5),
 `__game.addXp(50)`, `__game.setBalls(30)`, `__game.time.scale = 2` (fast-forward), `__game.player.position.z = -175`
@@ -48,12 +50,16 @@ src/
                      shot clock, ad offers, juice),
                      Loop.ts (fixed 60 Hz step), Time.ts (time scale + hit-stop)
   render/            Renderer.ts (9:16 letterbox, DPR ≤ 2), ToonMaterials.ts, Outline.ts, ModelBuilder.ts (single models),
+                     CharacterAssets.ts (loads athlete GLBs + clips once, null → fallback), Uniform.ts (jersey/shorts/
+                     socks/shoes generated from the body mesh + pattern shader + number decal),
                      CanvasLabel.ts (outlined text on a plane: HP counters, zone + flag labels),
                      InstancedModel.ts (many copies of a ModelSpec, 2 draw calls/part), CameraRig.ts (follow, zoom, shake)
   input/             DragInput.ts (pointer events → lateral target; pure dragToLateral())
   world/             Track.ts (recycled stadium chunks), Arena.ts (sky, fog, lights), FinishLine.ts (zone line),
                      Portal.ts (swirl-shader portal), BestFlag.ts (record marker)
-  entities/          Player.ts (hero rig, launcher swap animation, squash), athlete.ts (MOUNT),
+  entities/          Player.ts (movement, launcher swap/recoil, squash; body = AthleteVisual), AthleteVisual.ts
+                     (RiggedVisual: toon CC0 athlete, hair rebind, uniform, gear on bones, AnimationMixer; ProceduralVisual
+                     fallback), athlete.ts (MOUNT),
                      Projectile.ts (instanced pool + trail history), Gate.ts, Boss.ts (portal guardian, exploding death)
   systems/           FireSystem.ts (hero multishot fan), GateSystem.ts (gate rows, runner + projectile crossings),
                      BlockField.ts (instanced breakable blocks, HP label pool, gems, AoE, runner stop),
@@ -68,11 +74,15 @@ src/
                      createAdService() = the one swap point for AdMob/AppLovin), throttle.ts
   fx/                Particles.ts (one instanced burst mesh), Trails.ts (additive ribbon streaks), PopupText.ts (DOM floating text)
   config/            types.ts (schema), sportsConfig.ts (registry of 11), validate.ts, sports/<id>.ts (one per sport),
-                     sports/parts.ts (model builders + makeTiers stat curve), cosmetics.ts (ball skins + trail data),
+                     sports/parts.ts (model builders + makeTiers stat curve), kits.ts (per-sport athlete: body, build,
+                     hair, skin, uniform cut, gear, throw style), jerseys.ts (jersey catalog + resolveJersey),
+                     cosmetics.ts (ball skins + trail data),
                      worlds.ts (boardFor(world): seeded runway gates, warm-up blocks, 30 zone rows), random.ts
   ui/                Hud.ts (coins, gems, world, progress + best marker, shot clock, gauge, tier card, balls badge, boss
                      bar, banner, flash, extra-time offer, tabbed menu: Upgrades / Worlds / Skins + daily card,
                      results with Retry / Upgrade / Next World), format.ts (12.3K … 4.5Qa)
+public/models/        athlete_m/f.glb, hair_*.glb, anims_1/2.glb, skin_*_light.jpg (≈1.1 MB, generated), CREDITS.md
+scripts/             build-characters.mjs (glTF-Transform + meshopt + sharp asset pipeline)
 tests/               Vitest: config schema + DPS balance (all sports), gate math, evolution, boards, economy, upgrades,
                      save v3 + migration, world locks, cosmetics, daily, services, input, viewport, and
                      progression.test.ts (locks the "slow" pacing for all 11 worlds)
@@ -161,9 +171,29 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
 - **Touch rule:** UI inside the HUD that should not steer must `stopPropagation()` on `pointerdown`; hidden overlays
   get `pointer-events: none` via `.overlay:not(.visible) *` (a fading menu once swallowed steering drags).
 
+## Characters & jerseys (Phase 7)
+- **One base, sport-specific athletes:** two CC0 bodies (m/f) on a 65-bone UE-style skeleton; the Universal Animation
+  Library clips share that skeleton (no retargeting). Each sport's `kit` (`config/kits.ts`) sets body, build scale,
+  hair + tint, skin (light/dark texture), shorts cut, socks/shoes, **gear on bones** and the **throw style**.
+- **Gear offsets** are from the bone's rest position in athlete space (Y up, front −Z, metres); the rest pose is a T-pose.
+  `RiggedVisual.attachToBone` converts through the bind matrices.
+- **Throw styles → clips:** overhand `OverhandThrow`, swing `Sword_Regular_A` (bats/rackets), swingLow `Sword_Regular_B`
+  (hockey sweeps), overhead `Sword_Regular_C` (golf drive, volleyball spike), push `Spell_Simple_Shoot`, jab
+  `Punch_Cross`; `kick` is procedural (thigh local −X). Throws play on the upper body only (filtered clip, weight 3) at
+  most once per `THROW_TIME`, so legs keep running and balls still fire at the real rate. New clips: add the name to
+  `CLIPS` in `scripts/build-characters.mjs`, rebuild, then map it in `THROW_CLIP`.
+- **Uniform** (`render/Uniform.ts`): garments are the body's own triangles picked by dominant bone + bind-pose height,
+  pushed out along normals and bound to the same skeleton. The pattern shader draws from bind-pose position (no UVs) and
+  trims open edges (`aEdge`). Patterns: solid, hoops, stripes, pinstripes, sash, yoke, halves, gradient.
+- **Jerseys** (`config/jerseys.ts`): data only — colors (or team colors), pattern (or the sport default), number, unlock
+  (free | gems | achievement). `resolveJersey(def, sport)` gives concrete colors. Save: `save.jerseys {owned, equipped}`.
+  STORE tab = Jerseys / Ball Skins / Trails; tapping a jersey card tries it on (camera swings to a front showcase, the
+  launcher hides); runs always wear the equipped jersey. Real-money packs later: add an Unlock kind + PurchaseService.
+- **Fallback:** if `loadCharacterAssets()` fails or times out (20 s) the game runs with `ProceduralVisual`.
+
 ## How to add a new sport
 1. Create `src/config/sports/<id>.ts` exporting a `SportConfig` (copy one like `soccer.ts`; use `parts.ts` builders).
-2. Fill `icon` (emoji), `sound` (hit sound family), `arena` colors, 5 tier drafts via `makeTiers(drafts, fireRates, speeds)`, **exactly 3 obstacles**
+2. Add a `kit` in `config/kits.ts` and reference it. Fill `icon` (emoji), `sound` (hit sound family), `arena` colors, 5 tier drafts via `makeTiers(drafts, fireRates, speeds)`, **exactly 3 obstacles**
    (0 light, 1 small, 2 heavy/wide), and a boss (front = −Z; it gets scaled to ~9 wide / ≤ 4.6 tall).
    Projectile part 0 must be the ball body (skins recolor it). Tier 5 automatically gets AoE.
 3. Append it to `SPORTS` in `src/config/sportsConfig.ts`.
@@ -240,12 +270,13 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [x] New upgrades (Power, Fire Rate, Multishot, Shot Clock, Income, Starting Tier), coins + gems, save v3 + migration
 - [x] Progression simulator + calibrated coin table + pacing regression test; browser bot cleared World 1 in 10 runs
 
-### Phase 7 — Rigged characters (next)
-- [ ] Get a CC0 animated character pack (Quaternius / Kenney; asset sites are blocked here → ask the user to approve the
-      host or upload the zip; verify the license file), compress to GLB in `public/models/` (≤ 2 MB)
-- [ ] `render/CharacterFactory.ts`: GLTFLoader + SkeletonUtils clone, toon materials + outline, sport uniform colors,
-      AnimationMixer (idle / run / throw / stumble / celebrate), equipment on the right-hand bone, loading screen,
-      procedural fallback
+### Phase 7 — Sport athletes & jersey store ✅
+- [x] CC0 Quaternius Universal Base Characters + Universal Animation Library 1 & 2 (licenses verified in the zips)
+- [x] Asset pipeline → 1.1 MB of meshopt GLBs (bodies, 5 hairstyles, 14 clips, light-skin textures), CREDITS
+- [x] RiggedVisual: toon + outlines, generated uniform (jersey/shorts/socks/shoes), back + chest numbers, gear on bones,
+      idle/run/sprint, upper-body throws per sport, procedural soccer kick, celebrate on wins; procedural fallback
+- [x] 11 sport kits (body, build, hair, skin, cut, gear, throw style) — not reskins
+- [x] Jersey store: 12 jerseys (team home/away, gem buys, achievement unlocks), try-on showcase camera, loading screen
 
 ### Phase 8 — Themed world scenery
 - [ ] `SportConfig.scenery` + `world/Scenery.ts`: themed track edges, instanced props, backdrops per sport; remove the
@@ -255,11 +286,13 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [ ] Self-hosted display font, UI restyle (icons, tickers, results reveal, world map), shadows + rim light + bloom with an
       auto quality setting, portal transition, perf pass on a real phone
 
-**Next up:** Phase 7. Also still open: real ad adapter behind `createAdService()`; native projects on a Mac.
+**Next up:** Phase 8 (themed scenery). Also still open: real ad adapter behind `createAdService()`; native projects on a Mac.
 
 ### Known notes
 - `npm audit` flags `tar` via `@capacitor/cli` (dev-only tooling, not shipped in the game bundle).
-- Bundle is ~670 KB (~174 KB gzip), mostly Three.js; fine for now, code-split later if needed.
+- Bundle is ~810 KB (~213 KB gzip) + ~1.1 MB of character GLBs loaded at start; code-split later if needed.
+- Free-pack limits: only the "Superhero" body pair (Regular/Teen are in the paid Source edition); hair textures are
+  grayscale (tinted per kit); no kick clip (procedural). A paid Source edition or Mixamo clips could replace these.
 - Phase 5 browser test instruments `AudioContext.prototype.createOscillator/createBufferSource` and
   `navigator.vibrate` to prove sounds/haptics fire (headless Chromium cannot be listened to). Pulsing buttons need
   Playwright `click({ force: true })`.

@@ -175,3 +175,38 @@ describe('sports', () => {
     expect(new Set(SPORTS.map((s) => s.icon)).size).toBe(11);
   });
 });
+
+describe('jerseys', () => {
+  it('home and away are owned from the start and wear the sport colors', async () => {
+    const { JERSEYS, resolveJersey } = await import('../src/config/jerseys');
+    const s = freshSave();
+    expect(s.jerseys).toEqual({ owned: ['home', 'away'], equipped: 'home' });
+    const fb = SPORTS[0];
+    const home = resolveJersey(JERSEYS[0], fb);
+    expect(home.primary).toBe(fb.arena.accent);
+    expect(home.pattern).toBe(fb.kit.pattern);
+    const away = resolveJersey(JERSEYS[1], fb);
+    expect(away.primary).toBe('#ffffff');
+    expect(away.trim).toBe(fb.arena.accent);
+  });
+  it('buys gem jerseys, unlocks achievement jerseys from stats, persists', async () => {
+    const s = freshSave();
+    expect(buyOrEquip(s, 'jerseys', 'retro-hoops')).toBe(false);
+    s.gems = 25;
+    expect(buyOrEquip(s, 'jerseys', 'retro-hoops')).toBe(true);
+    expect(s.gems).toBe(5);
+    expect(s.jerseys.equipped).toBe('retro-hoops');
+    expect(isUnlocked(s, 'jerseys', 'champion')).toBe(false);
+    s.stats.knockouts = 3;
+    expect(isUnlocked(s, 'jerseys', 'champion')).toBe(true);
+    const m = new Map<string, string>();
+    const st = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+    writeSave(s, st);
+    expect(loadSave(st).jerseys).toEqual(s.jerseys);
+  });
+  it('every jersey id is unique and every catalog color is valid', async () => {
+    const { JERSEYS } = await import('../src/config/jerseys');
+    expect(new Set(JERSEYS.map((j) => j.id)).size).toBe(JERSEYS.length);
+    for (const j of JERSEYS) for (const c of Object.values(j.colors ?? {})) expect(c).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+});

@@ -1,10 +1,12 @@
 import type { ModelSpec } from '../config/types';
 import { BALL_SKINS, TRAIL_SKINS, type BallSkin, type TrailSkin, type Unlock } from '../config/cosmetics';
+import { JERSEYS, type JerseyDef } from '../config/jerseys';
 import type { SaveState } from './SaveData';
 
-export type CosmeticKind = 'skins' | 'trails';
+export type CosmeticKind = 'skins' | 'trails' | 'jerseys';
 
-const list = (kind: CosmeticKind): (BallSkin | TrailSkin)[] => (kind === 'skins' ? BALL_SKINS : TRAIL_SKINS);
+const list = (kind: CosmeticKind): (BallSkin | TrailSkin | JerseyDef)[] =>
+  kind === 'skins' ? BALL_SKINS : kind === 'trails' ? TRAIL_SKINS : JERSEYS;
 
 /** Owned if free, bought, or its achievement target is met. */
 export function isUnlocked(save: SaveState, kind: CosmeticKind, id: string): boolean {
@@ -53,3 +55,4 @@ export function applySkin(spec: ModelSpec, skin: BallSkin | undefined): ModelSpe
 
 export const equippedSkin = (save: SaveState): BallSkin | undefined => BALL_SKINS.find((s) => s.id === save.skins.equipped);
 export const equippedTrail = (save: SaveState): TrailSkin | undefined => TRAIL_SKINS.find((s) => s.id === save.trails.equipped);
+export const equippedJersey = (save: SaveState): JerseyDef => JERSEYS.find((j) => j.id === save.jerseys.equipped) ?? JERSEYS[0];

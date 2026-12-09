@@ -387,3 +387,28 @@ body { display: flex; align-items: center; justify-content: center; }
 
 /* gauge sits right of the coin/gem/world stack */
 .evo { width: 64%; align-self: flex-end; margin-right: 2%; }
+
+/* ── Phase 7: jersey store ─ */
+.shirt {
+  position: relative; display: flex; align-items: center; justify-content: center; width: 46px; height: 40px;
+  border: 0; filter: drop-shadow(0 0 0 #111) drop-shadow(1.5px 0 0 #111) drop-shadow(-1.5px 0 0 #111)
+    drop-shadow(0 1.5px 0 #111) drop-shadow(0 -1.5px 0 #111);
+  clip-path: polygon(22% 0, 38% 0, 50% 10%, 62% 0, 78% 0, 100% 22%, 86% 38%, 78% 32%, 78% 100%, 22% 100%, 22% 32%, 14% 38%, 0 22%);
+}
+.shirt b { font-size: 15px; color: #fff; -webkit-text-stroke: 1px #111; paint-order: stroke fill; margin-top: 6px; }
+.cos-card.previewing { outline: 3px dashed #bff4ff; }
+.cos-head small { font-size: 9px; color: #bff4ff; letter-spacing: 0; margin-left: 4px; }
+.loading {
+  position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 14px; background: radial-gradient(#2b3b63, #0d1424); color: #fff; font-weight: 900;
+  font-family: 'Arial Rounded MT Bold', 'Trebuchet MS', system-ui, sans-serif; transition: opacity 0.35s;
+}
+.loading .title { font-size: 40px; line-height: 0.95; color: #ffd23f; -webkit-text-stroke: 3px #111; paint-order: stroke fill; text-align: center; }
+.loading .bar { width: 60%; height: 12px; border-radius: 7px; border: 3px solid #111; background: rgba(255,255,255,0.15); overflow: hidden; }
+.loading .bar > div { height: 100%; width: 0; background: linear-gradient(90deg, #2fd46b, #ffd23f); transition: width 0.2s; }
+.loading small { font-size: 11px; color: #bff4ff; letter-spacing: 1px; }
+.loading.done { opacity: 0; pointer-events: none; }
+
+/* store: make room for the athlete showcase */
+.overlay.menu.compact .title, .overlay.menu.compact .daily, .overlay.menu.compact .cta { display: none; }
+.overlay.menu.compact .tab-body { max-height: min(38vh, 270px); }
