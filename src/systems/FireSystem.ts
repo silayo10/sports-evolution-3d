@@ -69,17 +69,21 @@ export class FireSystem {
     this.onVolley?.();
     const offsets = volleyOffsets(k);
     // never start a ball below this (the pile is centred on the hand)
-    const lift = Math.max(0, MIN_BALL_Y - (tmp.y + offsets[0][1]));
+    let lowest = 0;
+    for (const o of offsets) lowest = Math.min(lowest, o[1]);
+    const lift = Math.max(0, MIN_BALL_Y - (tmp.y + lowest));
     for (let j = 0; j < k; j++) {
       const p = this.pool.acquire();
       if (!p) return;
-      const [ox, oy] = offsets[j];
+      const [ox, oy, oz] = offsets[j];
       p.pos.copy(tmp);
       p.pos.x += ox;
       p.pos.y += oy + lift;
+      p.pos.z += oz;
       p.prevZ = p.pos.z;
       const vz = forwardSpeed + this.tier.projectileSpeed;
-      p.vel.set(ox * BLOOM + (Math.random() - 0.5) * 0.1, oy * BLOOM, -vz);
+      const bloom = BLOOM * (0.6 + Math.random() * 0.8);
+      p.vel.set(ox * bloom, oy * bloom, -vz);
       p.yOff = oy + lift;
       p.life = RANGE / this.tier.projectileSpeed;
       p.damage = damage;

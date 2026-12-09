@@ -1,23 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { COLUMN_X, volleyOffsets } from '../src/systems/volleyPattern';
+import { CLUSTER_X, volleyOffsets } from '../src/systems/volleyPattern';
 import { readTestMode, TEST_KEY } from '../src/meta/testMode';
 import { BLOCK_HALF_WIDTH } from '../src/systems/smashZone';
 
-describe('volley pile', () => {
+describe('volley bunch', () => {
+  const seeded = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
   it('has one offset per ball and stays inside one lane', () => {
     for (let k = 1; k <= 7; k++) {
-      const o = volleyOffsets(k);
-      expect(o.length).toBe(k);
-      for (const [x] of o) expect(Math.abs(x)).toBeLessThanOrEqual(COLUMN_X);
-      expect(COLUMN_X).toBeLessThan(BLOCK_HALF_WIDTH);
+      for (let s = 1; s < 20; s++) {
+        const o = volleyOffsets(k, seeded(s));
+        expect(o.length).toBe(k);
+        for (const [x] of o) expect(Math.abs(x)).toBeLessThanOrEqual(CLUSTER_X);
+      }
     }
+    expect(CLUSTER_X).toBeLessThan(BLOCK_HALF_WIDTH);
   });
-  it('grows upward, centred on the hand', () => {
-    const o = volleyOffsets(7);
+  it('is an organic bunch, taller than wide, not a grid', () => {
+    const o = volleyOffsets(7, seeded(3));
+    const xs = o.map(([x]) => x);
     const ys = o.map(([, y]) => y);
-    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(1.2); // a tall pile, not a wide fan
-    expect(Math.max(...ys) + Math.min(...ys)).toBeCloseTo(0);
-    expect(new Set(o.map((p) => p.join())).size).toBe(7); // no two balls in the same spot
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(Math.max(...xs) - Math.min(...xs));
+    expect(new Set(xs.map((x) => x.toFixed(2))).size).toBeGreaterThan(4); // no shared columns
+    expect(new Set(ys.map((y) => y.toFixed(2))).size).toBe(7); // no shared rows
+  });
+  it('changes from throw to throw', () => {
+    expect(volleyOffsets(5, seeded(1))).not.toEqual(volleyOffsets(5, seeded(2)));
   });
 });
 
