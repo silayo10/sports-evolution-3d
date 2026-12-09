@@ -150,6 +150,8 @@ export class Hud {
   private readonly overlay: HTMLElement;
   private readonly banner: HTMLElement;
   private readonly flashEl: HTMLElement;
+  private readonly danger: HTMLElement;
+  private dangerOn = false;
   private bannerTimer = 0;
   private readonly coins: HTMLElement;
   private readonly coinPill: HTMLElement;
@@ -171,6 +173,7 @@ export class Hud {
     this.root = root;
     root.innerHTML = `
       <div class="hud-flash" id="hud-flash"></div>
+      <div class="danger" id="danger"></div>
       <div class="hud-corner">
         <div class="coin-pill" id="coin-pill">${COIN}<span id="coins">0</span></div>
         <div class="coin-pill gem-pill" id="gem-pill">${GEM}<span id="gems">0</span></div>
@@ -211,6 +214,7 @@ export class Hud {
     this.overlay = q('overlay');
     this.banner = q('hud-banner');
     this.flashEl = q('hud-flash');
+    this.danger = q('danger');
     this.popupLayer = q('popups');
     this.coins = q('coins');
     this.coinPill = q('coin-pill');
@@ -352,6 +356,14 @@ export class Hud {
   }
 
   /** Full-screen color flash: 'bad' (red) or 'tier' (white/gold). */
+  /** Low-balls warning: pulsing red vignette + red ball counter. */
+  setDanger(on: boolean): void {
+    if (this.dangerOn === on) return;
+    this.dangerOn = on;
+    this.danger.classList.toggle('on', on);
+    this.balls.classList.toggle('danger', on);
+  }
+
   flash(kind: 'bad' | 'tier'): void {
     this.flashEl.className = 'hud-flash';
     this.restartAnim(this.flashEl, kind);

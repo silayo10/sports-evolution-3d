@@ -162,6 +162,7 @@ export class Game {
   private doubled = false;
   private daily: DailyChallenge;
   private readonly tmp = new THREE.Vector3();
+  private readonly tmp2 = new THREE.Vector3();
   /** Playtest mode (`?test`): every world selectable, TEST bar in the menu. */
   readonly testMode = readTestMode(
     typeof location === 'undefined' ? '' : location.search, typeof localStorage === 'undefined' ? null : localStorage,
@@ -977,10 +978,11 @@ export class Game {
     return absorbsProjectiles(g.op);
   }
 
-  private critPopup(crit: boolean, at: THREE.Vector3): void {
+  /** Crits show the damage dealt, big and punchy (throttled so a fan of crits stays readable). */
+  private critPopup(crit: boolean, at: THREE.Vector3, damage = 0): void {
     if (crit && this.clock - this.lastCrit > 0.3) {
       this.lastCrit = this.clock;
-      this.popups.spawn(at, 'CRIT!', 'crit', 0.6);
+      this.popups.spawn(at, damage > 0 ? `CRIT! ${fmt(Math.round(damage * 2))}` : 'CRIT!', 'crit', 0.75);
       this.audio.crit();
     }
   }
@@ -1017,7 +1019,7 @@ export class Game {
   private onBlockHit(b: Block, p: Projectile, killed: boolean, crit: boolean): void {
     if (killed) this.onBlockBroken(b);
     else this.audio.tick();
-    this.critPopup(crit, p.pos);
+    this.critPopup(crit, p.pos, p.damage);
     if (!killed && this.sparkBudget-- > 0) {
       this.particles.burst(p.pos, this.kindColors[b.kind][0], { count: 3, speed: 4, size: 0.15, life: 0.3, up: 1 });
     }
@@ -1034,6 +1036,16 @@ export class Game {
     this.hud.setCoins(this.run.coins);
     const at = this.tmp.set(b.x, b.height * 0.5, b.z);
     for (const c of this.kindColors[b.kind]) this.particles.burst(at, c, { count: 8, speed: 9, up: 5, size: 0.3, life: 0.8 });
+    // chunky debris tumbling out + a dust ring on the ground
+    this.particles.burst(at, this.kindColors[b.kind][0], { count: 5, speed: 7, up: 7, size: 0.62, life: 1.1, gravity: 20 });
+    this.particles.burst(this.tmp2.set(b.x, 0.2, b.z), '#f4efe6', { count: 12, speed: 4, ring: true, up: 0.4, size: 0.3, life: 0.5, gravity: 0 });
+    if (b.row >= 0 && this.blocks.rowCleared(b)) {
+      // last block of a zone row: a beat of freeze + a pop
+      this.time.freeze(0.05);
+      this.cameraRig.addShake(0.22);
+      this.popups.spawn(this.tmp2.set(0, 2.6, b.z), 'ROW CLEAR!', 'good', 0.8);
+      this.haptics.impact('medium');
+    }
     const s = this.toScreen(at);
     if (this.clock - this.lastCoinPopup > 0.12) {
       this.lastCoinPopup = this.clock;
@@ -1069,7 +1081,7 @@ export class Game {
         if (this.sparkBudget-- > 0) {
           this.particles.burst(p.pos, crit ? '#ff8a1f' : '#ffffff', { count: crit ? 6 : 3, speed: 5, size: 0.18, life: 0.3, up: 2 });
         }
-        this.critPopup(crit, p.pos);
+        this.critPopup(crit, p.pos, p.damage);
         this.pool.releaseAt(i);
         this.audio.bossHit();
         if (boss.hit(dmg)) {
@@ -1268,7 +1280,10 @@ export class Game {
     const { width, height, camera } = this.renderer;
     this.popups.update(frameDt, camera, width, height);
     const s = this.toScreen(this.tmp.copy(this.player.position).setY(this.player.position.y + 2.5));
-    this.hud.setBalls(this.sport.icon, this.run.balls, s.x, s.y, this.state === 'run' || this.state === 'smash');
+    const active = this.state === 'run' || this.state === 'smash';
+    this.hud.setBalls(this.sport.icon, this.run.balls, s.x, s.y, active);
+    // low-balls warning: one more hit in the zone could be a knockout
+    this.hud.setDanger(this.state === 'smash' && this.koT === null && this.run.balls <= 2);
     this.renderer.render(this.scene);
   }
 }

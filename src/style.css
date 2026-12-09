@@ -101,7 +101,7 @@ body { display: flex; align-items: center; justify-content: center; }
 .popup-rate { color: #6dff9e; }
 .popup-xp { color: #ffd23f; }
 .popup-tech { color: #d6a8ff; }
-.popup-crit { color: #ff8a1f; font-size: 22px; }
+.popup-crit { color: #ff8a1f; font-size: 30px; -webkit-text-stroke: 2.5px #3a0d00; }
 .popup-tier { color: #ffd23f; font-size: 46px; -webkit-text-stroke: 3px #111; }
 
 /* ── banner (tier names) ───────────────── */
@@ -495,3 +495,11 @@ body { display: flex; align-items: center; justify-content: center; }
 @keyframes pw-white { 0%, 60% { opacity: 0; } 100% { opacity: 1; } }
 .fade-white { position: absolute; inset: 0; z-index: 40; background: #fff; pointer-events: none; animation: fw-out 0.85s ease-out forwards; }
 @keyframes fw-out { from { opacity: 1; } to { opacity: 0; } }
+
+/* ── Low-balls danger warning ─ */
+.danger { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.3s;
+  box-shadow: inset 0 0 70px 18px rgba(255, 30, 40, 0.65); }
+.danger.on { opacity: 1; animation: danger-pulse 0.7s ease-in-out infinite alternate; }
+@keyframes danger-pulse { from { opacity: 0.45; } to { opacity: 1; } }
+.squad-badge.danger { background: #c4161c; animation: danger-badge 0.35s ease-in-out infinite alternate; }
+@keyframes danger-badge { from { scale: 1; } to { scale: 1.15; } }

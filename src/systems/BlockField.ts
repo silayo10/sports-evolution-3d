@@ -112,6 +112,12 @@ export class BlockField {
     this.rows.sort((a, b) => a.at - b.at);
   }
 
+  /** True when every block in `b`'s row is broken. */
+  rowCleared(b: Block): boolean {
+    const r = this.rows.find((x) => x.blocks.includes(b));
+    return !!r && r.blocks.every((x) => !x.alive);
+  }
+
   castShadows(on: boolean): void {
     for (const m of this.models) m.setShadow(on);
   }
