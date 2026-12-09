@@ -1,22 +1,42 @@
-/** Pure coin rules. */
+/**
+ * Pure coin / gem rules. Rewards are set per WORLD from a calibrated table, never from block HP:
+ * tying coins to HP creates a feedback loop (more damage → more HP broken → more coins → more damage)
+ * that either runs away or stalls. The table is tuned by `calibrateCoinTable()` in src/sim/progression.ts.
+ */
 
-/** Coins dropped by an obstacle destroyed by projectiles. */
-export function obstacleCoins(maxHp: number): number {
-  return Math.max(1, Math.round(2 + Math.pow(maxHp, 0.4)));
+/**
+ * Coin multiplier per world (index = world). Calibrated so a no-ads player needs ~12 runs for World 1,
+ * +2 runs per world after that. Re-run the calibration (see CLAUDE.md) after changing upgrades or boards.
+ */
+export const WORLD_COIN_TABLE: number[] = [1.484,10.75,82.59,6377,829700,138600000,13960000000,2459000000000,345400000000000,43580000000000000,5964000000000000000];
+const COIN_TAIL = 14;
+
+export function worldCoinScale(world: number): number {
+  const t = WORLD_COIN_TABLE;
+  if (world < t.length) return t[world];
+  return t[t.length - 1] * Math.pow(COIN_TAIL, world - t.length + 1);
 }
 
-/** Boss payout: full × band multiplier on knockout, half the damage share otherwise. */
-export function bossCoins(base: number, multiplier: number, knockout: boolean, damageFrac: number): number {
-  if (knockout) return Math.round(base * multiplier);
-  return Math.round(base * Math.max(0, Math.min(1, damageFrac)) * 0.5);
+/** Coins for breaking a block. `row` −1 = runway warm-up block. Deeper rows pay more. */
+export function blockCoins(world: number, row: number, scale = worldCoinScale(world)): number {
+  const depthBonus = row < 0 ? 0.5 : 1 + row * 0.12;
+  return Math.max(1, Math.round(4 * depthBonus * scale));
 }
 
-export function totalCoins(obstacles: number, boss: number, incomeMultiplier: number): number {
-  return Math.round((obstacles + boss) * incomeMultiplier);
+/** Gems from a gem block (more in later worlds). */
+export function blockGems(world: number): number {
+  return 1 + Math.floor(world / 2);
 }
 
-/** Squad members lost when the runner smashes into a live obstacle: up to 35% of the squad + 1. */
-export function runnerCollisionLoss(count: number, hp: number, maxHp: number): number {
-  const frac = Math.max(0, Math.min(1, hp / maxHp));
-  return Math.min(count - 1, Math.ceil(count * 0.35 * frac) + 1);
+/** Knockout bounty for a world's boss, paid with the world-clear. */
+export function bossCoins(world: number, scale = worldCoinScale(world)): number {
+  return blockCoins(world, 29, scale) * 12;
+}
+
+export function bossGems(world: number): number {
+  return 10 + world * 5;
+}
+
+export function totalCoins(earned: number, incomeMultiplier: number): number {
+  return Math.round(earned * incomeMultiplier);
 }

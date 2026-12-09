@@ -1,3 +1,5 @@
+import { KITS } from '../kits';
+import { SCENERY } from '../scenery';
 import type { ModelPart, SportConfig } from '../types';
 import { C, box, capsule, capsuleZ, cone, cyberCannon, glow, makeTiers, ring, sphere } from './parts';
 
@@ -17,6 +19,8 @@ export const fieldHockey: SportConfig = {
   name: 'Field Hockey',
   icon: '🏑',
   sound: 'clack',
+  kit: KITS['field-hockey'],
+  scenery: SCENERY['field-hockey'],
   surface: 'turf',
   arena: {
     turf: '#1f6fd1', turfAlt: '#1a63bd', lines: '#ffffff', walls: '#0b2545',

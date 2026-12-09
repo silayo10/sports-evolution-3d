@@ -254,15 +254,6 @@ export class AudioService {
     if (c) this.tone(c, 120, 0.1, { to: 60, vol: 0.25 });
   }
 
-  /** Entering a ramp band (pitch climbs with the band index). */
-  band(index: number): void {
-    const c = this.ready();
-    if (!c) return;
-    const f = 440 * Math.pow(1.26, index);
-    this.tone(c, f, 0.12, { type: 'square', vol: 0.1 });
-    this.tone(c, f * 1.5, 0.18, { type: 'square', vol: 0.1, delay: 0.08 });
-  }
-
   knockout(): void {
     const c = this.ready();
     if (!c) return;
@@ -283,6 +274,28 @@ export class AudioService {
   click(): void {
     const c = this.ready('click', 0.03);
     if (c) this.tone(c, 900, 0.03, { type: 'triangle', vol: 0.08 });
+  }
+
+  /** Shot-clock tick for the final seconds. */
+  clockTick(urgent: boolean): void {
+    const c = this.ready();
+    if (c) this.tone(c, urgent ? 1500 : 1100, 0.05, { type: 'square', vol: urgent ? 0.12 : 0.07 });
+  }
+
+  /** Arena buzzer: the shot clock hit zero. */
+  buzzer(): void {
+    const c = this.ready();
+    if (!c) return;
+    this.tone(c, 220, 0.8, { type: 'sawtooth', vol: 0.2, attack: 0.01 });
+    this.tone(c, 233, 0.8, { type: 'square', vol: 0.12, attack: 0.01 });
+  }
+
+  /** Swooping riser into the portal. */
+  portal(): void {
+    const c = this.ready();
+    if (!c) return;
+    this.burst(c, 1.2, { freq: 200, to: 5000, q: 2, vol: 0.25, attack: 0.3 });
+    this.tone(c, 200, 1.2, { to: 1600, type: 'triangle', vol: 0.15, attack: 0.3 });
   }
 
   // ── loops ─────────────────────────────────────────────────

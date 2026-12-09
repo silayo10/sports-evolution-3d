@@ -24,3 +24,16 @@ describe('sports config', () => {
     expect(errors.some((e) => e.includes('arena.turf'))).toBe(true);
   });
 });
+
+describe('sport balance', () => {
+  it('every sport hits the shared DPS curve within rounding', async () => {
+    const { TIER_DPS } = await import('../src/config/sports/parts');
+    for (const s of SPORTS) {
+      s.tiers.forEach((t, i) => {
+        const r = (t.damage * t.fireRate) / TIER_DPS[i];
+        expect(r, `${s.id} tier ${i + 1}`).toBeGreaterThan(0.6);
+        expect(r, `${s.id} tier ${i + 1}`).toBeLessThan(1.5);
+      });
+    }
+  });
+});

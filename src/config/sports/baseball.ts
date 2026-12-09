@@ -1,3 +1,5 @@
+import { KITS } from '../kits';
+import { SCENERY } from '../scenery';
 import type { ModelPart, SportConfig } from '../types';
 import { C, HP, box, capsule, cone, cyl, cylZ, glow, makeTiers, ring, seamBall, sphere } from './parts';
 
@@ -14,6 +16,8 @@ export const baseball: SportConfig = {
   name: 'Baseball',
   icon: '⚾',
   sound: 'crack',
+  kit: KITS['baseball'],
+  scenery: SCENERY['baseball'],
   surface: 'grass',
   arena: {
     turf: '#4caf50', turfAlt: '#43a047', lines: '#ffffff', walls: '#1e4d2b',

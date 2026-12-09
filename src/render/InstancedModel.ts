@@ -23,13 +23,13 @@ export class InstancedModel {
     const thickness = (spec.outline ?? 0.03) / instanceScale;
     for (const p of spec.parts) {
       const m = partMatrix(p);
-      const geo = geometryFor(p).clone().applyMatrix4(m);
+      const geo = geometryFor(p, spec.lowPoly).clone().applyMatrix4(m);
       this.owned.push(geo);
       this.add(geo, ToonMaterials.get(p.color, p.emissive), 0);
       if (p.noOutline) continue;
       if (p.shape === 'box') {
         const s = boxHullScale(p.size[0], p.size[1], p.size[2], thickness);
-        const hull = geometryFor(p).clone().scale(s.x, s.y, s.z).applyMatrix4(m);
+        const hull = geometryFor(p, spec.lowPoly).clone().scale(s.x, s.y, s.z).applyMatrix4(m);
         this.owned.push(hull);
         this.add(hull, outlineScaleMaterial(), -1);
       } else {

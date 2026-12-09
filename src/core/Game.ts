@@ -1,31 +1,41 @@
 import * as THREE from 'three';
 import type { SportConfig, TierConfig } from '../config/types';
-import { levelFor, type LevelDef } from '../config/levels';
+import { boardFor, type BoardDef } from '../config/worlds';
 import { Renderer } from '../render/Renderer';
 import { CameraRig } from '../render/CameraRig';
 import { DragInput } from '../input/DragInput';
 import { Track, TRACK_HALF_WIDTH } from '../world/Track';
 import { Arena } from '../world/Arena';
+import { Scenery } from '../world/Scenery';
 import { FinishLine } from '../world/FinishLine';
-import { BAND_COLORS, BonusRamp } from '../world/BonusRamp';
+import { Portal } from '../world/Portal';
+import { BestFlag } from '../world/BestFlag';
 import { Player } from '../entities/Player';
-import { Squad, MAX_FOLLOWERS } from '../entities/Squad';
+import { RiggedVisual } from '../entities/AthleteVisual';
+import type { CharacterAssets } from '../render/CharacterAssets';
+import { JERSEYS, resolveJersey } from '../config/jerseys';
+import { jerseySwatch } from '../ui/jerseySwatch';
 import { ProjectilePool, type Projectile } from '../entities/Projectile';
 import type { Gate } from '../entities/Gate';
-import type { Obstacle } from '../entities/Obstacle';
 import { Boss } from '../entities/Boss';
 import { FireSystem } from '../systems/FireSystem';
 import { GateSystem } from '../systems/GateSystem';
-import { ObstacleSystem } from '../systems/ObstacleSystem';
+import { BlockField, type Block } from '../systems/BlockField';
 import {
   absorbsProjectiles, applyCount, effectiveFireRate, gateLabel, isGood, splitsProjectiles,
 } from '../systems/gateMath';
 import { MAX_TIER, TIER_XP, tierForXp, tierProgress, xpToNextTier } from '../systems/evolution';
-import { bossCoins, obstacleCoins, runnerCollisionLoss, totalCoins } from '../systems/economy';
-import { bossDistance, heightAt, multiplierAt, rampEnd, RAMP_HEIGHT } from '../systems/ramp';
-import { UPGRADES, fireRateBonus, incomeMultiplier, startingSquad, upgradeCost, type UpgradeId } from '../meta/Upgrades';
-import { loadSave, sportLevel, tryBuy, writeSave, type SaveState } from '../meta/SaveData';
-import { applySkin, buyOrEquip, equippedSkin, equippedTrail, isUnlocked, unlockedIds, type CosmeticKind } from '../meta/cosmetics';
+import { blockCoins, blockGems, bossCoins, bossGems, totalCoins } from '../systems/economy';
+import {
+  AD_EXTRA_TIME, BASE_SHOT_CLOCK, BOSS_AT, BOSS_OVERTIME, PORTAL_AT, PORTAL_SPEED, RUNWAY_SPEED, ZONE_LEN,
+  ZONE_SPEED, ZONE_START, depthFraction,
+} from '../systems/smashZone';
+import {
+  UPGRADES, fireRateBonus, incomeMultiplier, powerMultiplier, shotClockBonus, startingBalls, upgradeCost,
+  type UpgradeId,
+} from '../meta/Upgrades';
+import { isWorldUnlocked, loadSave, tryBuy, worldProgress, writeSave, type SaveState } from '../meta/SaveData';
+import { applySkin, buyOrEquip, equippedJersey, equippedSkin, equippedTrail, isUnlocked, unlockedIds, type CosmeticKind } from '../meta/cosmetics';
 import { dailyFor, progressAfterRun, todayKey, type DailyChallenge } from '../meta/daily';
 import { BALL_SKINS, TRAIL_SKINS, type Unlock } from '../config/cosmetics';
 import { Particles } from '../fx/Particles';
@@ -36,75 +46,80 @@ import { fmt } from '../ui/format';
 import { AudioService } from '../services/AudioService';
 import { HapticsService } from '../services/HapticsService';
 import { createAdService, type AdService } from '../services/AdService';
-import { RAMP_BANDS } from '../systems/ramp';
 import { Loop } from './Loop';
 import { Time } from './Time';
 
-export type GameState = 'menu' | 'run' | 'boss' | 'results';
+export type GameState = 'menu' | 'run' | 'smash' | 'portal' | 'results';
 
-const RUN_SPEED = 11;
-const BOSS_RUN_SPEED = 6;
 const CRIT_CHANCE = 0.1;
 const SPLIT_SPREAD = 1.6;
 const GOLD = '#ffd23f';
-/** Seconds the squad keeps firing at the ×10 band before the fight ends. */
-const LAST_STAND = 2;
+const GEM_BLUE = '#5ad8ff';
 /** Slow demo fire on the menu so skins / trails can be previewed. */
 const MENU_FIRE_RATE = 2;
+/** Seconds the "time's up, +6s?" offer waits before auto-declining. */
+const OFFER_SECONDS = 5;
 
 /** Mutable state of the current run. */
 interface RunState {
-  count: number;
+  balls: number;
   rateBonus: number;
+  power: number;
   xp: number;
   tier: number;
   coins: number;
+  gems: number;
+  maxTier: number;
+  maxBalls: number;
 }
 
-/** Owns the scene and wires entities + systems together for one sport. */
+/** Owns the scene and runs one world (sport): runway → smash zone → boss → portal. */
 export class Game {
   state: GameState = 'menu';
   readonly scene = new THREE.Scene();
   readonly time = new Time();
-  readonly run: RunState = { count: 1, rateBonus: 0, xp: 0, tier: 0, coins: 0 };
+  readonly run: RunState = { balls: 1, rateBonus: 0, power: 1, xp: 0, tier: 0, coins: 0, gems: 0, maxTier: 0, maxBalls: 1 };
   readonly save: SaveState = loadSave();
+  readonly audio = new AudioService();
+  readonly haptics = new HapticsService();
   private readonly renderer: Renderer;
   private readonly cameraRig: CameraRig;
   private readonly input: DragInput;
   private sport: SportConfig;
   private track!: Track;
   private arena!: Arena;
+  private scenery: Scenery | null = null;
   private player!: Player;
-  private readonly squad: Squad;
   private pool!: ProjectilePool;
   private fire!: FireSystem;
   private readonly gates: GateSystem;
-  private readonly obstacles: ObstacleSystem;
+  private readonly blocks: BlockField;
   private readonly particles: Particles;
   private readonly trails: Trails;
   private readonly popups: PopupText;
   private readonly hud: Hud;
   private readonly loop: Loop;
-  private level: LevelDef = levelFor(0);
-  private finishLine: FinishLine | null = null;
-  private ramp: BonusRamp | null = null;
+  private readonly ads: AdService;
+  private readonly bestFlag = new BestFlag();
+  private board: BoardDef = boardFor(0);
+  private zoneLine: FinishLine | null = null;
   private boss: Boss | null = null;
-  private resultsT = 0;
-  private endT = 0;
-  private stumble = 0;
+  private portal: Portal | null = null;
+  private kindColors: string[][] = [];
+  private shotClock = 0;
+  private overtime = false;
+  private extraUsed = false;
+  private offerT: number | null = null;
+  private blocked = false;
+  private portalT = 0;
   private sparkBudget = 0;
   private lastCrit = 0;
   private lastShock = 0;
+  private lastCoinPopup = 0;
   private clock = 0;
-  private mult = 1;
-  private killMult = 1;
   private bossDmgAccum = 0;
   private bossPopupT = 0;
-  private runMaxTier = 0;
   private menuTab: MenuTab = 'upgrades';
-  readonly audio = new AudioService();
-  readonly haptics = new HapticsService();
-  private readonly ads: AdService;
   /** Gameplay frozen (rewarded ad on screen). */
   private paused = false;
   private adTierUsed = false;
@@ -113,7 +128,13 @@ export class Game {
   private daily: DailyChallenge;
   private readonly tmp = new THREE.Vector3();
 
-  constructor(canvas: HTMLCanvasElement, frame: HTMLElement, hudRoot: HTMLElement, private readonly sports: SportConfig[]) {
+  /** Jersey being tried on in the store (null = wear the equipped one). */
+  private previewJersey: string | null = null;
+
+  constructor(
+    canvas: HTMLCanvasElement, frame: HTMLElement, hudRoot: HTMLElement, private readonly sports: SportConfig[],
+    private readonly characters: CharacterAssets | null = null,
+  ) {
     this.renderer = new Renderer(canvas, frame);
     this.cameraRig = new CameraRig(this.renderer.camera);
     this.input = new DragInput(frame, TRACK_HALF_WIDTH);
@@ -125,27 +146,29 @@ export class Game {
     this.audio.setEnabled(this.save.settings.sound);
     this.haptics.enabled = this.save.settings.haptics;
     this.hud.setSettings(this.save.settings.sound, this.save.settings.haptics);
-    this.hud.bindSettings(
-      () => this.toggleSetting('sound'),
-      () => this.toggleSetting('haptics'),
-    );
+    this.hud.bindSettings(() => this.toggleSetting('sound'), () => this.toggleSetting('haptics'));
     this.hud.bindAdTier(() => void this.claimAdTier());
 
-    this.squad = new Squad(this.scene);
     this.particles = new Particles(this.scene);
     this.trails = new Trails(this.scene);
     this.popups = new PopupText(this.hud.popupLayer);
+    this.scene.add(this.bestFlag.root);
     this.daily = this.refreshDaily();
-    this.sport = sports.find((s) => s.id === this.save.sport) ?? sports[0];
+    const order = sports.map((s) => s.id);
+    const saved = sports.find((s) => s.id === this.save.world);
+    this.sport = saved && isWorldUnlocked(this.save, order, saved.id) ? saved : sports[0];
     this.loadSport(this.sport);
     this.gates = new GateSystem(this.scene, {
       onPass: (g) => this.onGatePass(g),
       onShot: (g, p) => this.onGateShot(g, p),
     });
-    this.obstacles = new ObstacleSystem(this.scene, {
-      onHit: (o, p, killed) => this.onObstacleHit(o, p, killed),
-      onSplash: (o, killed) => killed && this.onObstacleDestroyed(o),
-      onRunnerHit: (o) => this.onRunnerHit(o),
+    this.blocks = new BlockField(this.scene, {
+      damageFor: (p) => {
+        const crit = Math.random() < CRIT_CHANCE;
+        return { dmg: p.damage * (crit ? 2 : 1), crit };
+      },
+      onHit: (b, p, killed, crit) => this.onBlockHit(b, p, killed, crit),
+      onSplash: (b, killed) => killed && this.onBlockBroken(b),
     });
 
     this.loop = new Loop(
@@ -159,23 +182,39 @@ export class Game {
     this.loop.start();
   }
 
+  private get worldIndex(): number {
+    return this.sports.indexOf(this.sport);
+  }
+
+  private get order(): string[] {
+    return this.sports.map((s) => s.id);
+  }
+
   /** (Re)build everything that depends on the sport's theme. */
   private loadSport(sport: SportConfig): void {
     this.sport = sport;
     this.arena?.dispose(this.scene);
     this.track?.dispose(this.scene);
-    if (this.player) this.scene.remove(this.player.root);
+    if (this.player) {
+      this.scene.remove(this.player.root);
+      this.player.dispose();
+    }
+    this.scenery?.dispose();
     this.arena = new Arena(this.scene, sport.arena);
-    this.track = new Track(sport.arena);
+    this.scenery = new Scenery(this.scene, sport.scenery, sport.arena.sky, this.sports.indexOf(sport), PORTAL_AT);
+    this.track = new Track(sport.arena, sport.scenery.bed);
     this.scene.add(this.track.group);
-    this.player = new Player(sport.arena);
+    const jersey = resolveJersey(equippedJersey(this.save), sport);
+    this.player = new Player(sport.arena, this.characters ? new RiggedVisual(this.characters, sport, jersey) : undefined);
+    this.player.setJersey(jersey);
     this.scene.add(this.player.root);
     const tier = sport.tiers[0];
     this.pool ??= new ProjectilePool(this.scene, tier.projectile);
-    this.fire = new FireSystem(this.player, this.squad, this.pool, tier);
+    this.fire = new FireSystem(this.player, this.pool, tier);
     this.fire.onVolley = () => {
-      if (this.state === 'run' || this.state === 'boss') this.audio.shoot(this.sport.sound, this.run.tier);
+      if (this.state === 'run' || this.state === 'smash') this.audio.shoot(this.sport.sound, this.run.tier);
     };
+    this.kindColors = sport.obstacles.map((o) => [...new Set(o.model.parts.map((p) => p.color))]);
   }
 
   private toggleSetting(key: 'sound' | 'haptics'): void {
@@ -191,7 +230,7 @@ export class Game {
 
   /** Engine hum scales with the high tiers, only while running. */
   private updateEngine(): void {
-    const active = this.state === 'run' || this.state === 'boss';
+    const active = this.state === 'run' || this.state === 'smash';
     this.audio.setEngine(active ? Math.max(0, (this.run.tier - 2) / 2) : 0);
   }
 
@@ -225,13 +264,12 @@ export class Game {
     this.hud.markDoubled(this.lastRunTotal * 2);
     this.audio.buy();
     this.haptics.notify('success');
-    this.resultsT = 0.5; // small grace so the reward tap can't also dismiss the screen
   }
 
-  private selectSport(id: string): void {
+  private selectWorld(id: string): void {
     const next = this.sports.find((s) => s.id === id);
-    if (this.state !== 'menu' || !next || next === this.sport) return;
-    this.save.sport = id;
+    if (this.state !== 'menu' || !next || next === this.sport || !isWorldUnlocked(this.save, this.order, id)) return;
+    this.save.world = id;
     writeSave(this.save);
     this.loadSport(next);
     this.reset();
@@ -241,7 +279,7 @@ export class Game {
   private refreshDaily(): DailyChallenge {
     const today = todayKey();
     if (this.save.daily.date !== today) this.save.daily = { date: today, progress: 0, claimed: false };
-    return dailyFor(today, this.sports.map((s) => [s.id, s.name]));
+    return dailyFor(today);
   }
 
   private get tierConfig(): TierConfig {
@@ -258,56 +296,64 @@ export class Game {
 
   // ── run flow ──────────────────────────────────────────────
 
-  /** Back to the menu with a fresh level built from the save. */
+  /** Back to the menu with this world's board rebuilt fresh. */
   private reset(): void {
     this.daily = this.refreshDaily();
-    this.level = levelFor(sportLevel(this.save, this.sport.id));
-    this.buildLevelWorld();
+    this.board = boardFor(this.worldIndex);
+    this.buildWorld();
     this.player.reset();
     this.input.reset();
     this.track.reset();
-    this.gates.load(this.level);
-    this.obstacles.load(this.level, this.sport);
+    this.gates.load(this.board.gateRows);
+    this.blocks.load(this.board, this.sport);
     this.pool.clear();
     this.particles.clear();
     this.trails.clear();
     this.popups.clear();
-    this.fire.aim = null;
-    this.stumble = 0;
-    this.mult = 1;
-    this.endT = 0;
     this.hud.hideBoss();
+    this.hud.hideOffer();
+    this.hud.setClock(null);
     this.hud.setAdTier(false);
     this.adTierUsed = false;
+    this.extraUsed = false;
+    this.overtime = false;
+    this.offerT = null;
+    this.blocked = false;
     this.paused = false;
+    this.cameraRig.setZoom(0);
     this.applyUpgradesToRun();
     this.audio.setEngine(0);
     this.audio.setCrowd(0.4);
-    this.hud.setDistance(0, 0);
     this.state = 'menu';
+    this.player.visual.celebrate(false); // back to idle
     this.showMenu();
   }
 
-  /** Starting squad / tier / fire rate come from permanent upgrades. */
+  /** Starting balls / tier / fire rate / power come from permanent upgrades. */
   private applyUpgradesToRun(): void {
     const u = this.save.upgrades;
     const xp = TIER_XP[Math.min(MAX_TIER, u.startTier)];
-    Object.assign(this.run, { count: startingSquad(u.squad), rateBonus: fireRateBonus(u.fireRate), xp, coins: 0 });
+    const balls = startingBalls(u.multishot);
+    Object.assign(this.run, {
+      balls, rateBonus: fireRateBonus(u.fireRate), power: powerMultiplier(u.power), xp, coins: 0, gems: 0, maxBalls: balls,
+    });
     this.setTier(tierForXp(xp), false);
-    this.runMaxTier = this.run.tier;
-    this.syncSquad();
+    this.run.maxTier = this.run.tier;
     const g = tierProgress(xp);
     this.hud.setGauge(g.tier, g.frac);
   }
 
-  private buildLevelWorld(): void {
-    if (this.finishLine) this.scene.remove(this.finishLine.root);
-    this.ramp?.dispose(this.scene);
+  private buildWorld(): void {
+    if (this.zoneLine) this.scene.remove(this.zoneLine.root);
     this.boss?.dispose(this.scene);
-    this.finishLine = new FinishLine(-this.level.length, this.sport.arena.accent);
-    this.ramp = new BonusRamp(this.level.length);
-    this.boss = new Boss(this.sport.boss, -bossDistance(this.level.length), RAMP_HEIGHT, this.level.bossHp);
-    this.scene.add(this.finishLine.root, this.ramp.root, this.boss.root);
+    this.portal?.dispose(this.scene);
+    const a = this.sport.arena;
+    this.zoneLine = new FinishLine(-ZONE_START, a.accent, 'SMASH ZONE');
+    this.boss = new Boss(this.sport.boss, -BOSS_AT, 0, this.board.bossHp);
+    this.portal = new Portal(-PORTAL_AT, a.accent, a.accent2);
+    this.scene.add(this.zoneLine.root, this.boss.root, this.portal.root);
+    const best = worldProgress(this.save, this.sport.id).bestDepth;
+    this.bestFlag.set(ZONE_START + best * ZONE_LEN, Math.round(best * 100));
   }
 
   private showMenu(): void {
@@ -317,28 +363,40 @@ export class Game {
       const unlocked = isUnlocked(save, kind, id);
       if (equipped) return { id, name, swatch, state: 'equipped' };
       if (unlocked) return { id, name, swatch, state: 'owned' };
-      if (unlock.kind === 'coins') return { id, name, swatch, state: 'buy', cost: unlock.cost, affordable: save.coins >= unlock.cost };
+      if (unlock.kind === 'gems') return { id, name, swatch, state: 'buy', cost: unlock.cost, affordable: save.gems >= unlock.cost };
       return { id, name, swatch, state: 'locked', hint: unlock.kind === 'achievement' ? unlock.label : '' };
     };
     const ball = this.sport.tiers[0].projectile.parts[0].color;
+    const wp = worldProgress(save, this.sport.id);
     this.hud.showMenu(
       {
         tab: this.menuTab,
         sportName: this.sport.name,
         sportIcon: this.sport.icon,
-        world: this.sports.indexOf(this.sport) + 1,
-        level: sportLevel(save, this.sport.id),
+        world: this.worldIndex + 1,
+        bestPct: Math.round(wp.bestDepth * 100),
+        cleared: wp.cleared,
         coins: save.coins,
+        gems: save.gems,
         upgrades: UPGRADES.map((u) => {
           const level = save.upgrades[u.id];
           const cost = upgradeCost(u.id, level);
           return { id: u.id, name: u.name, level, max: u.max, effect: u.effect(level), cost, affordable: cost !== null && save.coins >= cost };
         }),
-        sports: this.sports.map((s) => ({
-          id: s.id, name: s.name, icon: s.icon, level: sportLevel(save, s.id), selected: s === this.sport,
-        })),
+        worlds: this.sports.map((s, i) => {
+          const p = worldProgress(save, s.id);
+          return {
+            id: s.id, name: s.name, icon: s.icon, number: i + 1, bestPct: Math.round(p.bestDepth * 100),
+            cleared: p.cleared, locked: !isWorldUnlocked(save, this.order, s.id), selected: s === this.sport,
+            lockHint: i > 0 ? `Beat ${this.sports[i - 1].name}` : '',
+          };
+        }),
+        jerseys: JERSEYS.map((j) => {
+          const r = resolveJersey(j, this.sport);
+          return { ...cosmetic('jerseys', j.id, j.name, j.unlock, jerseySwatch(r)), number: r.number, previewing: this.previewJersey === j.id };
+        }),
         skins: BALL_SKINS.map((k) => cosmetic('skins', k.id, k.name, k.unlock,
-          k.body ? `radial-gradient(circle at 35% 35%, #fff 0 8%, ${k.body} 30%)` : `radial-gradient(circle at 35% 35%, #fff 0 8%, ${ball} 30%)`)),
+          `radial-gradient(circle at 35% 35%, #fff 0 8%, ${k.body ?? ball} 30%)`)),
         trails: TRAIL_SKINS.map((t) => cosmetic('trails', t.id, t.name, t.unlock,
           t.colors ? `linear-gradient(135deg, ${t.colors.join(', ')})` : 'linear-gradient(135deg, #fff, #bff4ff, #ff8a1f)')),
         daily: {
@@ -349,16 +407,36 @@ export class Game {
       {
         onBuy: (id) => this.buy(id),
         onTab: (tab) => { this.menuTab = tab; this.audio.click(); this.showMenu(); },
-        onSport: (id) => this.selectSport(id),
+        onWorld: (id) => this.selectWorld(id),
         onCosmetic: (kind, id) => this.equipCosmetic(kind, id),
+        onPreview: (id) => this.tryOnJersey(id),
         onClaim: () => this.claimDaily(),
       },
     );
   }
 
+  /** Store try-on: show a jersey on the hero without buying it. Tapping it again takes it off. */
+  private tryOnJersey(id: string): void {
+    if (this.state !== 'menu') return;
+    this.previewJersey = this.previewJersey === id ? null : id;
+    this.wearJersey();
+    this.player.bounce(0.6);
+    this.audio.click();
+    this.showMenu();
+  }
+
+  private wearJersey(): void {
+    const def = (this.previewJersey && JERSEYS.find((j) => j.id === this.previewJersey)) || equippedJersey(this.save);
+    this.player.setJersey(resolveJersey(def, this.sport));
+  }
+
   private equipCosmetic(kind: CosmeticKind, id: string): void {
     if (this.state !== 'menu' || !buyOrEquip(this.save, kind, id)) return;
     writeSave(this.save);
+    if (kind === 'jerseys') {
+      this.previewJersey = null;
+      this.wearJersey();
+    }
     this.setTier(this.run.tier, false);
     this.audio.buy();
     this.haptics.selection();
@@ -371,13 +449,13 @@ export class Game {
     const d = this.save.daily;
     if (d.claimed || d.progress < this.daily.target) return;
     d.claimed = true;
-    this.save.coins += this.daily.reward;
+    this.save.gems += this.daily.reward;
     this.save.stats.dailiesDone++;
     writeSave(this.save);
     this.audio.buy();
     this.haptics.notify('success');
     const p = this.tmp.copy(this.player.position).setY(2.4);
-    this.particles.burst(p, GOLD, { count: 40, speed: 8, up: 5, size: 0.24 });
+    this.particles.burst(p, GEM_BLUE, { count: 40, speed: 8, up: 5, size: 0.24 });
     this.hud.flash('tier');
     this.showMenu();
   }
@@ -395,89 +473,140 @@ export class Game {
   }
 
   private onPress(): void {
-    if (this.state === 'menu') {
-      this.state = 'run';
-      this.pool.clear(); // drop menu preview shots
-      this.hud.hideOverlay();
-      this.hud.setCoins(0);
-      this.audio.setCrowd(1);
-      this.updateEngine();
-      this.haptics.impact('light');
-    } else if (this.state === 'results' && this.resultsT > 1) {
-      this.reset();
+    if (this.state === 'menu') this.startRun();
+  }
+
+  private startRun(): void {
+    this.cameraRig.setShowcase(false);
+    this.player.showLauncher(true);
+    if (this.previewJersey) {
+      this.previewJersey = null; // runs always wear what you own
+      this.wearJersey();
+    }
+    this.state = 'run';
+    this.pool.clear(); // drop menu preview shots
+    this.hud.hideOverlay();
+    this.hud.setCoins(0);
+    this.hud.setGems(0);
+    this.audio.setCrowd(1);
+    this.updateEngine();
+    this.haptics.impact('light');
+  }
+
+  private enterZone(): void {
+    this.state = 'smash';
+    this.shotClock = BASE_SHOT_CLOCK + shotClockBonus(this.save.upgrades.shotClock);
+    this.hud.setClock(this.shotClock);
+    this.hud.setAdTier(false);
+    this.hud.showBanner('SMASH ZONE!', 'Break through before the shot clock runs out', 1.6);
+    this.cameraRig.setZoom(0.45);
+    this.audio.whistle();
+    this.audio.roar(0.5);
+    this.haptics.impact('medium');
+  }
+
+  private enterOvertime(): void {
+    this.overtime = true;
+    this.shotClock += BOSS_OVERTIME;
+    this.hud.showBoss(this.sport.boss.name);
+    this.hud.showBanner('OVERTIME!', `+${BOSS_OVERTIME}s · ${this.sport.boss.name}`, 1.6);
+    this.cameraRig.setZoom(0.85);
+    this.cameraRig.addShake(0.3);
+    this.audio.whistle();
+    this.audio.roar(0.8);
+    this.haptics.impact('heavy');
+  }
+
+  private timeUp(): void {
+    this.audio.buzzer();
+    this.haptics.notify('warning');
+    if (!this.extraUsed && this.ads.isRewardedReady('extra_time')) {
+      this.offerT = OFFER_SECONDS;
+      this.hud.showExtraTimeOffer(OFFER_SECONDS, AD_EXTRA_TIME, () => void this.watchExtraTime(), () => this.declineExtraTime());
+    } else {
+      this.endRun(false);
     }
   }
 
-  private enterBoss(): void {
-    this.state = 'boss';
-    this.hud.setAdTier(false);
-    this.audio.whistle();
-    this.audio.roar(0.7);
-    this.haptics.impact('medium');
-    this.endT = 0;
-    this.fire.aim = this.boss!.aimPoint;
-    this.cameraRig.setZoom(1);
-    this.hud.showBoss(this.sport.boss.name);
-    this.hud.showBanner('BOSS FIGHT!', this.sport.boss.name, 1.4);
-    const at = this.tmp.set(0, 3, -this.level.length);
-    for (const c of [GOLD, '#ffffff', this.sport.arena.accent, '#2f9bff']) {
-      this.particles.burst(at, c, { count: 24, speed: 12, up: 6, size: 0.3, life: 1.2 });
+  private async watchExtraTime(): Promise<void> {
+    if (this.offerT === null) return;
+    this.offerT = null;
+    this.hud.hideOffer();
+    this.paused = true;
+    const res = await this.ads.showRewardedVideo('extra_time');
+    this.paused = false;
+    if (res.rewarded && this.state === 'smash') {
+      this.extraUsed = true;
+      this.shotClock = AD_EXTRA_TIME;
+      this.popups.spawn(this.tmp.copy(this.player.position).setY(3), `+${AD_EXTRA_TIME}s!`, 'rate', 1);
+      this.haptics.notify('success');
+    } else {
+      this.endRun(false);
     }
-    this.cameraRig.addShake(0.3);
+  }
+
+  private declineExtraTime(): void {
+    if (this.offerT === null) return;
+    this.offerT = null;
+    this.hud.hideOffer();
+    this.endRun(false);
   }
 
   private onBossKilled(): void {
-    this.killMult = Math.max(2, this.mult);
     const boss = this.boss!;
     const at = boss.aimPoint;
     for (const c of boss.colors) this.particles.burst(at, c, { count: 50, speed: 16, up: 8, size: 0.45, life: 1.4 });
     this.particles.burst(at, GOLD, { count: 60, speed: 18, ring: true, up: 2, size: 0.3, gravity: 4 });
     this.popups.spawn(at.clone().setY(at.y + 2), 'KNOCKOUT!', 'tier', 1.6);
     this.hud.flash('tier');
+    this.hud.setClock(null);
     this.time.freeze(0.15);
     this.time.slowMo(0.3, 1.2);
     this.cameraRig.addShake(1);
-    this.fire.aim = null;
     this.audio.knockout();
     this.audio.setEngine(0);
     this.haptics.impact('heavy');
     this.haptics.notify('success');
+    this.state = 'portal';
+    this.portalT = 0;
   }
 
-  private finishRun(knockout: boolean): void {
-    const boss = this.boss!;
-    const damageFrac = 1 - boss.hp / boss.maxHp;
-    const mult = knockout ? this.killMult : 1;
-    const bc = bossCoins(this.level.bossCoins, mult, knockout, damageFrac);
-    const income = incomeMultiplier(this.save.upgrades.income);
-    const total = totalCoins(this.run.coins, bc, income);
+  private endRun(cleared: boolean): void {
     const save = this.save;
-    const clearedLevel = sportLevel(save, this.sport.id);
+    const w = this.worldIndex;
+    const wp = worldProgress(save, this.sport.id);
+    const prevBest = wp.bestDepth;
+    const depth = cleared ? 1 : depthFraction(this.distance);
     const before = [...unlockedIds(save, 'skins'), ...unlockedIds(save, 'trails')];
+
+    const earned = this.run.coins + (cleared ? bossCoins(w) : 0);
+    const total = totalCoins(earned, incomeMultiplier(save.upgrades.income));
+    const gems = this.run.gems + (cleared ? bossGems(w) : 0);
     save.coins += total;
-    if (knockout) save.sports[this.sport.id] = { level: clearedLevel + 1 };
-    // lifetime stats (drive achievement unlocks)
+    save.gems += gems;
+    save.worlds[this.sport.id] = {
+      bestDepth: Math.max(prevBest, depth), cleared: wp.cleared || cleared, runs: wp.runs + 1,
+    };
     const st = save.stats;
-    if (knockout) {
+    st.runs++;
+    st.blocksBroken += this.blocks.broken;
+    st.maxTier = Math.max(st.maxTier, this.run.maxTier + 1);
+    st.bestBalls = Math.max(st.bestBalls, this.run.maxBalls);
+    if (cleared) {
       st.knockouts++;
-      if (mult >= 10) st.x10Knockouts++;
-      st.maxLevel = Math.max(st.maxLevel, clearedLevel + 1);
-      st.sportsWon = Object.values(save.sports).filter((p) => p.level > 0).length;
+      st.worldsCleared = Object.values(save.worlds).filter((p) => p.cleared).length;
     }
-    st.maxTier = Math.max(st.maxTier, this.runMaxTier + 1);
-    st.bestSquad = Math.max(st.bestSquad, this.run.count);
     // daily challenge
     this.daily = this.refreshDaily();
     const prevDaily = save.daily.progress;
     if (!save.daily.claimed) {
       save.daily.progress = progressAfterRun(this.daily, prevDaily, {
-        sportId: this.sport.id, knockout, multiplier: mult, obstaclesShot: this.obstacles.destroyedCount,
-        maxTier: this.runMaxTier + 1, squad: this.run.count, coins: total,
+        sportId: this.sport.id, cleared, depth, blocks: this.blocks.broken,
+        maxTier: this.run.maxTier + 1, balls: this.run.maxBalls, gems,
       });
     }
-    const dailyDone = save.daily.progress >= this.daily.target;
     const dailyLine = save.daily.claimed ? ''
-      : dailyDone ? 'DAILY CHALLENGE COMPLETE! Claim it on the menu'
+      : save.daily.progress >= this.daily.target ? 'DAILY CHALLENGE COMPLETE! Claim it on the menu'
         : save.daily.progress > prevDaily ? `Daily: ${fmt(save.daily.progress)}/${fmt(this.daily.target)}` : '';
     const names = new Map<string, string>([
       ...BALL_SKINS.map((k): [string, string] => [k.id, `${k.name} ball skin`]),
@@ -486,27 +615,42 @@ export class Game {
     const after = [...unlockedIds(save, 'skins'), ...unlockedIds(save, 'trails')];
     const unlocks = after.filter((id) => !before.includes(id)).map((id) => names.get(id) ?? id);
     writeSave(save);
+
     this.lastRunTotal = total;
     this.doubled = false;
     this.state = 'results';
+    this.player.visual.celebrate(cleared || depth > prevBest);
+    this.hud.setClock(null);
+    this.hud.hideBoss();
+    this.hud.setAdTier(false);
     this.audio.setEngine(0);
     this.audio.setCrowd(0.4);
-    if (!knockout) this.haptics.notify('warning');
-    this.resultsT = 0;
-    this.hud.hideBoss();
-    this.hud.setCoins(this.save.coins);
+    this.hud.setCoins(save.coins);
+    this.hud.setGems(save.gems);
+    const next = this.sports[w + 1] ?? null;
     this.hud.showResults({
-      knockout, multiplier: mult, damagePct: Math.floor(damageFrac * 100),
-      obstacleCoins: this.run.coins, obstaclesDestroyed: this.obstacles.destroyedCount,
-      obstaclesTotal: this.obstacles.total, bossCoins: bc, income, total,
-      count: this.run.count, tier: this.run.tier, level: clearedLevel, daily: dailyLine, unlocks,
-      doubleOffer: total > 0 && this.ads.isRewardedReady('double_coins'),
-    }, () => void this.claimDouble());
+      cleared, depthPct: Math.floor(depth * 100), prevBestPct: Math.floor(prevBest * 100),
+      blocks: this.blocks.broken, coins: total, gems, tier: this.run.maxTier, balls: this.run.maxBalls,
+      world: w + 1, sportName: this.sport.name, nextWorldName: cleared && next ? next.name : null,
+      daily: dailyLine, unlocks, doubleOffer: total > 0 && this.ads.isRewardedReady('double_coins'),
+    }, {
+      onDouble: () => void this.claimDouble(),
+      onRetry: () => { if (!this.paused) { this.reset(); this.startRun(); } },
+      onUpgrade: () => { if (!this.paused) { this.menuTab = 'upgrades'; this.reset(); } },
+      onNext: () => {
+        if (this.paused || !next) return;
+        this.save.world = next.id;
+        writeSave(this.save);
+        this.menuTab = 'upgrades';
+        this.loadSport(next);
+        this.reset();
+      },
+    });
   }
 
   // ── evolution ─────────────────────────────────────────────
 
-  /** Swap equipment + projectile for a tier (Phase 5's ad hook can call this too). */
+  /** Swap equipment + projectile for a tier (the free-tier ad also calls this via addXp). */
   setTier(index: number, animate: boolean): void {
     this.run.tier = Math.max(0, Math.min(MAX_TIER, index));
     const tier = this.tierConfig;
@@ -514,11 +658,14 @@ export class Game {
     this.pool.dispose();
     this.pool = new ProjectilePool(this.scene, applySkin(tier.projectile, equippedSkin(this.save)));
     this.fire.setTier(tier, this.pool);
-    this.squad.setTier(this.sport.arena, tier, this.player.muzzleLocal(this.tmp));
     const trail = equippedTrail(this.save);
     if (trail?.colors) this.trails.setRamp(trail.colors, trail.width ?? 0.3);
     else this.trails.setStyle(tier.trail, tier.trailColor);
-    this.hud.setTier(this.run.tier, tier, this.fireRate);
+    this.updateTierCard();
+  }
+
+  private updateTierCard(): void {
+    this.hud.setTier(this.run.tier, this.tierConfig, this.fireRate, this.run.power);
   }
 
   private addXp(amount: number): void {
@@ -535,15 +682,19 @@ export class Game {
     if (gain > 0) {
       this.addXp(gain);
     } else {
-      this.run.count = applyCount(this.run.count, 'add', 3);
-      this.syncSquad();
-      this.popups.spawn(at, 'MAX! +3', 'tech');
+      this.setBalls(applyCount(this.run.balls, 'add', 3));
+      this.popups.spawn(at, 'MAX! +3 BALLS', 'tech');
     }
+  }
+
+  private setBalls(n: number): void {
+    this.run.balls = n;
+    this.run.maxBalls = Math.max(this.run.maxBalls, n);
   }
 
   private tierUp(index: number): void {
     this.setTier(index, true);
-    this.runMaxTier = Math.max(this.runMaxTier, index);
+    this.run.maxTier = Math.max(this.run.maxTier, index);
     this.audio.tierUp();
     this.haptics.impact('heavy');
     this.haptics.notify('success');
@@ -551,9 +702,6 @@ export class Game {
     const p = this.tmp.copy(this.player.position).setY(this.player.position.y + 1.3);
     this.particles.burst(p, GOLD, { count: 40, speed: 11, ring: true, up: 1, size: 0.25, gravity: 4 });
     this.particles.burst(p, '#ffffff', { count: 30, speed: 7, up: 4, size: 0.2 });
-    for (let i = 0; i < this.squad.followerCount; i += 2) {
-      this.particles.burst(this.squad.positionOf(i).clone().setY(1.2), GOLD, { count: 4, speed: 4, up: 3, size: 0.18 });
-    }
     this.popups.spawn(p.clone().setY(p.y + 1.3), 'TIER UP!', 'tier', 1.3);
     this.hud.showBanner(this.tierConfig.equipmentName, this.tierConfig.projectileName);
     this.hud.flash('tier');
@@ -562,13 +710,7 @@ export class Game {
     this.cameraRig.addShake(0.6);
   }
 
-  // ── squad / gates ─────────────────────────────────────────
-
-  private syncSquad(): void {
-    const removed = this.squad.setCount(this.run.count, this.player.position);
-    for (const r of removed) this.particles.burst(r.setY(r.y + 1), '#ff5a5a', { count: 8, speed: 5, size: 0.2 });
-    if (this.state !== 'boss') this.cameraRig.setZoom(this.squad.followerCount / MAX_FOLLOWERS);
-  }
+  // ── gates ─────────────────────────────────────────────────
 
   private onGatePass(g: Gate): void {
     const at = g.center;
@@ -578,14 +720,18 @@ export class Game {
       case 'add':
       case 'mul':
       case 'div':
-        this.run.count = applyCount(this.run.count, g.op, g.value);
-        this.syncSquad();
-        this.popups.spawn(at, main, good ? 'good' : 'bad');
+        this.setBalls(applyCount(this.run.balls, g.op, g.value));
+        this.popups.spawn(at, `${main} BALLS`, good ? 'good' : 'bad');
         break;
       case 'rate':
         this.run.rateBonus += g.value;
-        this.hud.setTier(this.run.tier, this.tierConfig, this.fireRate);
+        this.updateTierCard();
         this.popups.spawn(at, `${main} FIRE RATE`, good ? 'rate' : 'bad');
+        break;
+      case 'power':
+        this.run.power = Math.max(0.1, this.run.power * (1 + g.value / 100));
+        this.updateTierCard();
+        this.popups.spawn(at, `${main}% POWER`, good ? 'crit' : 'bad');
         break;
       case 'xp':
         this.popups.spawn(at, `+${g.value} XP`, 'xp');
@@ -658,16 +804,14 @@ export class Game {
     p.vel.x += -mid * SPLIT_SPREAD;
   }
 
-  // ── obstacles ─────────────────────────────────────────────
+  // ── blocks ────────────────────────────────────────────────
 
-  private onObstacleHit(o: Obstacle, p: Projectile, killed: boolean): void {
-    if (killed) {
-      this.onObstacleDestroyed(o);
-    } else {
-      this.audio.tick();
-    }
+  private onBlockHit(b: Block, p: Projectile, killed: boolean, crit: boolean): void {
+    if (killed) this.onBlockBroken(b);
+    else this.audio.tick();
+    this.critPopup(crit, p.pos);
     if (!killed && this.sparkBudget-- > 0) {
-      this.particles.burst(p.pos, o.colors[0], { count: 3, speed: 4, size: 0.15, life: 0.3, up: 1 });
+      this.particles.burst(p.pos, this.kindColors[b.kind][0], { count: 3, speed: 4, size: 0.15, life: 0.3, up: 1 });
     }
     const aoe = this.tierConfig.aoeRadius ?? 0;
     if (aoe > 0 && this.clock - this.lastShock > 0.12) {
@@ -676,38 +820,30 @@ export class Game {
     }
   }
 
-  private onObstacleDestroyed(o: Obstacle): void {
-    const coins = obstacleCoins(o.maxHp);
+  private onBlockBroken(b: Block): void {
+    const coins = blockCoins(this.worldIndex, b.row);
     this.run.coins += coins;
     this.hud.setCoins(this.run.coins);
-    const at = this.tmp.set(o.x, o.height * 0.5, o.z);
-    for (const c of o.colors) this.particles.burst(at, c, { count: 12, speed: 9, up: 5, size: 0.32, life: 0.8 });
-    this.popups.spawn(at.clone().setY(o.height + 0.5), `+${coins}`, 'coin', 0.8);
+    const at = this.tmp.set(b.x, b.height * 0.5, b.z);
+    for (const c of this.kindColors[b.kind]) this.particles.burst(at, c, { count: 8, speed: 9, up: 5, size: 0.3, life: 0.8 });
     const s = this.toScreen(at);
-    this.hud.flyCoins(s.x, s.y, Math.ceil(coins / 4));
+    if (this.clock - this.lastCoinPopup > 0.12) {
+      this.lastCoinPopup = this.clock;
+      this.popups.spawn(at.clone().setY(b.height + 0.5), `+${fmt(coins)}`, 'coin', 0.8);
+      this.hud.flyCoins(s.x, s.y, 2);
+    }
+    if (b.gem) {
+      const g = blockGems(this.worldIndex);
+      this.run.gems += g;
+      this.hud.setGems(this.run.gems);
+      this.particles.burst(at.clone().setY(b.height + 0.6), GEM_BLUE, { count: 18, speed: 7, up: 5, size: 0.22 });
+      this.hud.flyCoins(s.x, s.y - 30, g + 1, true);
+      this.audio.buy();
+    }
     this.audio.shatter();
     this.audio.coin();
     this.haptics.impact('light');
-    this.cameraRig.addShake(0.12);
-    this.time.freeze(0.02);
-  }
-
-  private onRunnerHit(o: Obstacle): void {
-    const lost = runnerCollisionLoss(this.run.count, o.hp, o.maxHp);
-    const at = this.tmp.set(o.x, 1.2, o.z);
-    this.run.count -= lost;
-    this.syncSquad();
-    o.destroy();
-    for (const c of o.colors) this.particles.burst(at, c, { count: 10, speed: 8, up: 4, size: 0.3 });
-    this.popups.spawn(at, lost > 0 ? `−${lost}` : 'OOF!', 'bad');
-    this.hud.flash('bad');
-    this.cameraRig.addShake(0.5);
-    this.time.freeze(0.07);
-    this.player.bounce(1.3);
-    this.stumble = 0.5;
-    this.audio.oof();
-    this.haptics.impact('heavy');
-    this.haptics.notify('error');
+    this.cameraRig.addShake(0.08);
   }
 
   // ── boss ──────────────────────────────────────────────────
@@ -720,7 +856,7 @@ export class Game {
         const p = this.pool.active[i];
         if (!(p.prevZ > front && p.pos.z <= front) || Math.abs(p.pos.x) > boss.halfWidth + 0.5) continue;
         const crit = Math.random() < CRIT_CHANCE;
-        const dmg = p.damage * this.mult * (crit ? 2 : 1);
+        const dmg = p.damage * (crit ? 2 : 1);
         this.bossDmgAccum += dmg;
         if (this.sparkBudget-- > 0) {
           this.particles.burst(p.pos, crit ? '#ff8a1f' : '#ffffff', { count: crit ? 6 : 3, speed: 5, size: 0.18, life: 0.3, up: 2 });
@@ -743,7 +879,40 @@ export class Game {
       this.popups.spawn(at, `−${fmt(this.bossDmgAccum)}`, 'dmg', 0.7);
       this.bossDmgAccum = 0;
     }
-    this.hud.setBossHp(boss.hp / boss.maxHp);
+    if (this.overtime) this.hud.setBossHp(boss.hp / boss.maxHp);
+  }
+
+  // ── movement ──────────────────────────────────────────────
+
+  /** Nearest z the hero may advance to at lateral position x (blocks + a live boss), or null if clear. */
+  private stopZ(x: number): number | null {
+    const z = this.player.position.z;
+    let stop = this.blocks.stopZ(x, z);
+    const boss = this.boss;
+    if (boss?.alive) {
+      const bz = boss.frontZ + 0.9;
+      if (z - bz < 4 && (stop === null || bz > stop)) stop = bz;
+    }
+    return stop;
+  }
+
+  /** Runs forward unless a live block/boss is in the hero's lane; can't slide sideways into a block. */
+  private advance(dt: number, speed: number): void {
+    const p = this.player.position;
+    const prevX = p.x;
+    const prevZ = p.z;
+    this.player.update(dt, this.input.target, this.blocked ? 0 : speed);
+    const stop = this.stopZ(p.x);
+    if (stop !== null && p.z < stop) {
+      if (stop > prevZ + 0.01) {
+        p.x = prevX; // the new lane's block is beside us: stay in our lane
+        p.z = Math.max(p.z, prevZ);
+      } else {
+        p.z = stop;
+      }
+    }
+    const s2 = this.stopZ(p.x);
+    this.blocked = s2 !== null && p.z - s2 < 0.05;
   }
 
   // ── frame ─────────────────────────────────────────────────
@@ -754,7 +923,12 @@ export class Game {
   }
 
   private update(realDt: number): void {
-    if (this.paused) {
+    if (this.offerT !== null && !this.paused) {
+      this.offerT -= realDt;
+      this.hud.setOfferCountdown(this.offerT);
+      if (this.offerT <= 0) this.declineExtraTime();
+    }
+    if (this.paused || this.offerT !== null) {
       this.hud.update(realDt);
       this.cameraRig.update(realDt, this.player.position);
       return;
@@ -762,71 +936,75 @@ export class Game {
     const dt = this.time.step(realDt);
     this.clock += realDt;
     this.sparkBudget = 10;
-    this.stumble = Math.max(0, this.stumble - dt);
-    const stumbleK = this.stumble > 0 ? 0.5 : 1;
     const prevZ = this.player.position.z;
 
     switch (this.state) {
       case 'menu':
         this.player.update(dt, this.input.target, 0);
-        this.squad.update(dt, this.player.position, false);
-        this.fire.update(dt, 0, MENU_FIRE_RATE, 1);
+        this.cameraRig.setShowcase(this.menuTab === 'store');
+        this.player.showLauncher(this.menuTab !== 'store');
+        if (this.menuTab !== 'store') this.fire.update(dt, 0, MENU_FIRE_RATE, 1, 1);
         this.pool.update(dt);
         break;
       case 'run': {
-        this.player.update(dt, this.input.target, RUN_SPEED * stumbleK);
-        this.squad.update(dt, this.player.position, true);
-        this.fire.update(dt, RUN_SPEED, this.fireRate, this.run.count);
+        this.advance(dt, RUNWAY_SPEED);
+        this.fire.update(dt, this.blocked ? 0 : RUNWAY_SPEED, this.fireRate, this.run.balls, this.run.power);
         this.pool.update(dt);
         const { x, z } = this.player.position;
         this.gates.update(dt, this.pool, x, z, prevZ);
-        this.obstacles.update(dt, this.pool, x, z, prevZ, this.tierConfig.aoeRadius ?? 0);
+        this.blocks.update(dt, this.pool, this.tierConfig.aoeRadius ?? 0);
         this.hud.setAdTier(
-          !this.adTierUsed && this.run.tier < MAX_TIER && this.distance > 30 && this.distance < this.level.length - 40
+          !this.adTierUsed && this.run.tier < MAX_TIER && this.distance > 30 && this.distance < ZONE_START - 20
             && this.ads.isRewardedReady('free_tier_upgrade'),
         );
-        if (this.distance >= this.level.length) this.enterBoss();
+        if (this.distance >= ZONE_START) this.enterZone();
         break;
       }
-      case 'boss': {
-        const end = rampEnd(this.level.length);
-        const speed = this.distance < end ? BOSS_RUN_SPEED * stumbleK : 0;
-        this.player.update(dt, this.input.target, speed);
-        if (this.distance > end) this.player.position.z = -end;
-        this.player.position.y = heightAt(this.distance, this.level.length);
-        this.squad.update(dt, this.player.position, speed > 0);
-        const m = multiplierAt(this.distance, this.level.length);
-        if (m !== this.mult) {
-          this.mult = m;
-          this.hud.setMultiplier(m, BAND_COLORS[m] ?? GOLD);
-          this.audio.band(RAMP_BANDS.indexOf(m as (typeof RAMP_BANDS)[number]));
-          this.haptics.impact('medium');
-          this.popups.spawn(this.tmp.copy(this.player.position).setY(this.player.position.y + 2.8), `×${m}`, 'tier', 0.8);
-          this.cameraRig.addShake(0.15);
-        }
-        const boss = this.boss!;
-        if (boss.alive) this.fire.update(dt, speed, this.fireRate, this.run.count);
+      case 'smash': {
+        this.advance(dt, ZONE_SPEED);
+        this.fire.update(dt, this.blocked ? 0 : ZONE_SPEED, this.fireRate, this.run.balls, this.run.power);
         this.pool.update(dt);
+        this.blocks.update(dt, this.pool, this.tierConfig.aoeRadius ?? 0);
         this.updateBossHits(realDt);
-        boss.update(dt);
-        if (!boss.alive || this.distance >= end) this.endT += realDt;
-        if (!boss.alive && this.endT > 1.8) this.finishRun(true);
-        else if (boss.alive && this.distance >= end && this.endT > LAST_STAND) this.finishRun(false);
+        if (this.state !== 'smash') break; // knocked out this step
+        const boss = this.boss!;
+        if (!this.overtime && boss.alive && this.distance >= BOSS_AT - 6) this.enterOvertime();
+        const before = this.shotClock;
+        this.shotClock -= dt;
+        if (this.shotClock <= 3 && Math.ceil(before) !== Math.ceil(this.shotClock)) this.audio.clockTick(this.shotClock <= 1.5);
+        this.hud.setClock(this.shotClock);
+        if (this.shotClock <= 0) this.timeUp();
+        break;
+      }
+      case 'portal': {
+        this.portalT += dt;
+        this.player.update(dt, 0, this.portalT > 0.8 ? PORTAL_SPEED : 0);
+        this.pool.update(dt);
+        if (this.distance >= PORTAL_AT - 0.5) {
+          this.audio.portal();
+          this.hud.flash('tier');
+          this.particles.burst(this.tmp.set(0, 3, -PORTAL_AT), this.sport.arena.accent, { count: 60, speed: 12, ring: true, size: 0.3 });
+          this.endRun(true);
+        }
         break;
       }
       case 'results':
-        this.resultsT += realDt;
         this.player.update(dt, this.input.target, 0);
-        this.squad.update(dt, this.player.position, false);
         this.pool.update(dt);
-        this.boss?.update(dt);
         break;
     }
 
+    this.boss?.update(dt);
+    this.portal?.update(dt);
     this.particles.update(dt);
     this.track.update(this.player.position.z);
+    this.scenery?.update(this.player.position.z);
     this.arena.update(this.player.position.z);
-    this.hud.setDistance(Math.min(this.distance, this.level.length), this.distance / this.level.length);
+    const d = this.distance;
+    const best = worldProgress(this.save, this.sport.id).bestDepth;
+    const bestFrac = (ZONE_START + best * ZONE_LEN) / PORTAL_AT;
+    const label = d < ZONE_START ? `${Math.max(0, Math.floor(d))} m` : `${Math.floor(depthFraction(d) * 100)}% COMPLETE`;
+    this.hud.setProgress(label, d / PORTAL_AT, best > 0 ? bestFrac : 0);
     this.hud.update(realDt);
     this.cameraRig.update(realDt, this.player.position);
   }
@@ -834,10 +1012,11 @@ export class Game {
   private render(frameDt: number): void {
     this.pool.sync();
     this.trails.update(this.pool.active);
+    this.blocks.sync(this.player.position.z, frameDt);
     const { width, height, camera } = this.renderer;
     this.popups.update(frameDt, camera, width, height);
     const s = this.toScreen(this.tmp.copy(this.player.position).setY(this.player.position.y + 2.5));
-    this.hud.setSquad(this.run.count, s.x, s.y, this.state === 'run' || this.state === 'boss');
+    this.hud.setBalls(this.sport.icon, this.run.balls, s.x, s.y, this.state === 'run' || this.state === 'smash');
     this.renderer.render(this.scene);
   }
 }

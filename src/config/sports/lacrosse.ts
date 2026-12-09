@@ -1,3 +1,5 @@
+import { KITS } from '../kits';
+import { SCENERY } from '../scenery';
 import type { ModelPart, SportConfig } from '../types';
 import { C, box, capsule, capsuleZ, cone, cyberCannon, cyl, glow, makeTiers, ring, sphere } from './parts';
 
@@ -14,6 +16,8 @@ export const lacrosse: SportConfig = {
   name: 'Lacrosse',
   icon: '🥍',
   sound: 'clack',
+  kit: KITS['lacrosse'],
+  scenery: SCENERY['lacrosse'],
   surface: 'turf',
   arena: {
     turf: '#36a85a', turfAlt: '#2f9850', lines: '#ffffff', walls: '#3a0ca3',

@@ -12,14 +12,20 @@ export interface UpgradeCard {
   affordable: boolean;
 }
 
-export type MenuTab = 'upgrades' | 'sports' | 'skins';
+export type MenuTab = 'upgrades' | 'worlds' | 'store';
 
-export interface SportCard {
+export interface WorldCard {
   id: string;
   name: string;
   icon: string;
-  level: number;
+  /** 1-based world number. */
+  number: number;
+  bestPct: number;
+  cleared: boolean;
+  locked: boolean;
   selected: boolean;
+  /** "Beat Football" for locked worlds. */
+  lockHint: string;
 }
 
 export interface CosmeticCard {
@@ -32,12 +38,17 @@ export interface CosmeticCard {
   affordable?: boolean;
   /** Achievement requirement text for locked items. */
   hint?: string;
+  /** Jerseys: number printed on the card. */
+  number?: string;
+  /** Currently being tried on. */
+  previewing?: boolean;
 }
 
 export interface DailyCard {
   text: string;
   progress: number;
   target: number;
+  /** Gems. */
   reward: number;
   claimed: boolean;
 }
@@ -47,10 +58,13 @@ export interface MenuView {
   sportName: string;
   sportIcon: string;
   world: number;
-  level: number;
+  bestPct: number;
+  cleared: boolean;
   coins: number;
+  gems: number;
   upgrades: UpgradeCard[];
-  sports: SportCard[];
+  worlds: WorldCard[];
+  jerseys: CosmeticCard[];
   skins: CosmeticCard[];
   trails: CosmeticCard[];
   daily: DailyCard;
@@ -59,56 +73,71 @@ export interface MenuView {
 export interface MenuHandlers {
   onBuy(id: UpgradeId): void;
   onTab(tab: MenuTab): void;
-  onSport(id: string): void;
-  onCosmetic(kind: 'skins' | 'trails', id: string): void;
+  onWorld(id: string): void;
+  onCosmetic(kind: 'skins' | 'trails' | 'jerseys', id: string): void;
+  /** Try a jersey on without buying. */
+  onPreview(id: string): void;
   onClaim(): void;
 }
 
 export interface ResultsView {
-  knockout: boolean;
-  multiplier: number;
-  damagePct: number;
-  obstacleCoins: number;
-  obstaclesDestroyed: number;
-  obstaclesTotal: number;
-  bossCoins: number;
-  income: number;
-  total: number;
-  count: number;
+  cleared: boolean;
+  /** 0..100 depth reached this run. */
+  depthPct: number;
+  /** Previous best (before this run). */
+  prevBestPct: number;
+  blocks: number;
+  coins: number;
+  gems: number;
   tier: number;
-  level: number;
+  balls: number;
+  world: number;
+  sportName: string;
+  nextWorldName: string | null;
   daily: string;
   unlocks: string[];
-  /** Offer the rewarded-ad 2× coins button. */
   doubleOffer: boolean;
 }
 
+export interface ResultsHandlers {
+  onDouble(): void;
+  onRetry(): void;
+  onUpgrade(): void;
+  onNext(): void;
+}
+
 const COIN = '<i class="coin"></i>';
+const GEM = '<i class="gem"></i>';
 const FLY_POOL = 16;
 
 /** DOM overlay for run stats. Kept DOM-based so text stays crisp at any DPR. */
 export class Hud {
   readonly popupLayer: HTMLElement;
   private readonly root: HTMLElement;
-  private readonly distance: HTMLElement;
-  private readonly progress: HTMLElement;
+  private readonly progressLabel: HTMLElement;
+  private readonly progressFill: HTMLElement;
+  private readonly progressBest: HTMLElement;
   private readonly tier: HTMLElement;
   private readonly gaugeFill: HTMLElement;
   private readonly gaugeTier: HTMLElement;
   private readonly gauge: HTMLElement;
   private readonly pips: HTMLElement[];
-  private readonly squad: HTMLElement;
+  private readonly balls: HTMLElement;
   private readonly overlay: HTMLElement;
   private readonly banner: HTMLElement;
   private readonly flashEl: HTMLElement;
   private bannerTimer = 0;
   private readonly coins: HTMLElement;
   private readonly coinPill: HTMLElement;
-  private readonly levelEl: HTMLElement;
+  private readonly gems: HTMLElement;
+  private readonly gemPill: HTMLElement;
+  private readonly worldEl: HTMLElement;
   private readonly bossBar: HTMLElement;
   private readonly bossFill: HTMLElement;
   private readonly bossName: HTMLElement;
-  private readonly mult: HTMLElement;
+  private readonly clock: HTMLElement;
+  private readonly clockValue: HTMLElement;
+  private readonly offer: HTMLElement;
   private readonly flyers: HTMLElement[] = [];
   private flyCursor = 0;
   private readonly soundBtn: HTMLButtonElement;
@@ -122,7 +151,8 @@ export class Hud {
       <div class="hud-flash" id="hud-flash"></div>
       <div class="hud-corner">
         <div class="coin-pill" id="coin-pill">${COIN}<span id="coins">0</span></div>
-        <div class="level-pill" id="level-pill">LEVEL 1</div>
+        <div class="coin-pill gem-pill" id="gem-pill">${GEM}<span id="gems">0</span></div>
+        <div class="level-pill" id="world-pill">WORLD 1</div>
       </div>
       <div class="hud-settings">
         <button class="icon-btn" id="btn-sound" aria-label="Sound"></button>
@@ -131,10 +161,10 @@ export class Hud {
       <button class="ad-tier" id="ad-tier"><span class="ad-play">▶</span><b>FREE</b><span>TIER UP</span></button>
       <div class="boss-bar" id="boss-bar"><div class="boss-name" id="boss-name"></div>
         <div class="boss-track"><div class="boss-fill" id="boss-fill"></div></div></div>
-      <div class="mult-badge" id="mult-badge"></div>
+      <div class="shot-clock" id="shot-clock"><span>SHOT CLOCK</span><b id="clock-value">12</b></div>
       <div class="hud-top">
-        <div class="hud-pill" id="hud-distance">0 m</div>
-        <div class="hud-progress"><div id="hud-progress"></div></div>
+        <div class="hud-pill" id="hud-progress-label">0 m</div>
+        <div class="hud-progress"><div id="hud-progress"></div><i id="hud-best"></i></div>
         <div class="evo" id="evo">
           <div class="evo-label">TIER <b id="evo-tier">1</b></div>
           <div class="evo-bar"><div class="evo-fill" id="evo-fill"></div>
@@ -143,33 +173,39 @@ export class Hud {
       </div>
       <div class="hud-banner" id="hud-banner"></div>
       <div class="popups" id="popups"></div>
-      <div class="squad-badge" id="squad-badge">1</div>
+      <div class="squad-badge" id="balls-badge">×1</div>
       <div class="hud-tier" id="hud-tier"></div>
+      <div class="offer" id="offer"></div>
       <div class="overlay" id="overlay"></div>`;
     const q = (id: string) => root.querySelector<HTMLElement>(`#${id}`)!;
-    this.distance = q('hud-distance');
-    this.progress = q('hud-progress');
+    this.progressLabel = q('hud-progress-label');
+    this.progressFill = q('hud-progress');
+    this.progressBest = q('hud-best');
     this.tier = q('hud-tier');
     this.gauge = q('evo');
     this.gaugeFill = q('evo-fill');
     this.gaugeTier = q('evo-tier');
     this.pips = Array.from(root.querySelectorAll<HTMLElement>('.evo-pips i'));
-    this.squad = q('squad-badge');
+    this.balls = q('balls-badge');
     this.overlay = q('overlay');
     this.banner = q('hud-banner');
     this.flashEl = q('hud-flash');
     this.popupLayer = q('popups');
     this.coins = q('coins');
     this.coinPill = q('coin-pill');
-    this.levelEl = q('level-pill');
+    this.gems = q('gems');
+    this.gemPill = q('gem-pill');
+    this.worldEl = q('world-pill');
     this.bossBar = q('boss-bar');
     this.bossFill = q('boss-fill');
     this.bossName = q('boss-name');
-    this.mult = q('mult-badge');
+    this.clock = q('shot-clock');
+    this.clockValue = q('clock-value');
+    this.offer = q('offer');
     this.soundBtn = q('btn-sound') as HTMLButtonElement;
     this.hapticsBtn = q('btn-haptics') as HTMLButtonElement;
     this.adTier = q('ad-tier') as HTMLButtonElement;
-    for (const b of [this.soundBtn, this.hapticsBtn, this.adTier]) {
+    for (const b of [this.soundBtn, this.hapticsBtn, this.adTier, this.offer]) {
       b.addEventListener('pointerdown', (e) => e.stopPropagation()); // never steer / start a run
     }
     for (let i = 0; i < FLY_POOL; i++) {
@@ -211,18 +247,26 @@ export class Hud {
     this.restartAnim(this.coinPill, 'bump');
   }
 
-  setLevel(level: number): void {
-    this.levelEl.textContent = `LEVEL ${level + 1}`;
+  setGems(n: number): void {
+    const text = fmt(n);
+    if (this.gems.textContent === text) return;
+    this.gems.textContent = text;
+    this.restartAnim(this.gemPill, 'bump');
+  }
+
+  setWorld(n: number): void {
+    this.worldEl.textContent = `WORLD ${n}`;
   }
 
   /** Little coins that fly from a screen point into the coin counter. */
-  flyCoins(x: number, y: number, n: number): void {
-    const target = this.coinPill.getBoundingClientRect();
+  flyCoins(x: number, y: number, n: number, gem = false): void {
+    const target = (gem ? this.gemPill : this.coinPill).getBoundingClientRect();
     const origin = this.root.getBoundingClientRect();
     const tx = target.left - origin.left + 14;
     const ty = target.top - origin.top + 14;
     for (let k = 0; k < Math.min(n, 6); k++) {
       const el = this.flyers[this.flyCursor++ % FLY_POOL];
+      el.className = gem ? 'gem coin-fly' : 'coin coin-fly';
       const jx = x + (Math.random() - 0.5) * 50;
       const jy = y + (Math.random() - 0.5) * 30;
       el.style.transition = 'none';
@@ -247,24 +291,29 @@ export class Hud {
 
   hideBoss(): void {
     this.bossBar.classList.remove('visible');
-    this.mult.classList.remove('visible');
   }
 
-  setMultiplier(m: number, color: string): void {
-    this.mult.textContent = `×${m}`;
-    this.mult.style.background = color;
-    this.mult.classList.add('visible');
-    this.restartAnim(this.mult, 'bump');
+  /** Shot clock: null hides it. Turns red and pulses in the last 3 seconds. */
+  setClock(seconds: number | null): void {
+    this.clock.classList.toggle('visible', seconds !== null);
+    if (seconds === null) return;
+    const s = Math.max(0, seconds);
+    const text = s < 10 ? s.toFixed(1) : String(Math.ceil(s));
+    if (this.clockValue.textContent !== text) this.clockValue.textContent = text;
+    this.clock.classList.toggle('warn', s <= 3);
   }
 
-  setDistance(m: number, frac: number): void {
-    this.distance.textContent = `${Math.max(0, Math.floor(m))} m`;
-    this.progress.style.width = `${Math.min(100, frac * 100)}%`;
+  /** Top progress: runway shows metres, the smash zone shows % complete. `best` marks the record. */
+  setProgress(label: string, frac: number, best: number): void {
+    if (this.progressLabel.textContent !== label) this.progressLabel.textContent = label;
+    this.progressFill.style.width = `${Math.min(100, frac * 100)}%`;
+    this.progressBest.style.left = `${Math.min(100, best * 100)}%`;
+    this.progressBest.style.display = best > 0 ? 'block' : 'none';
   }
 
-  setTier(index: number, t: TierConfig, fireRate: number): void {
+  setTier(index: number, t: TierConfig, fireRate: number, power: number): void {
     this.tier.innerHTML = `<b>TIER ${index + 1}</b><span>${t.equipmentName}</span><span>${t.projectileName}</span>`
-      + `<em>${fireRate.toFixed(0)} shots/s · ${t.damage} dmg</em>`;
+      + `<em>${fireRate.toFixed(1)}/s · ×${fmt(power)} power</em>`;
   }
 
   setGauge(tier: number, frac: number): void {
@@ -279,15 +328,16 @@ export class Hud {
     this.restartAnim(this.gauge, 'pulse');
   }
 
-  setSquad(count: number, x: number, y: number, visible: boolean): void {
-    this.squad.style.display = visible ? 'block' : 'none';
+  /** Balls-per-throw badge above the hero. */
+  setBalls(icon: string, count: number, x: number, y: number, visible: boolean): void {
+    this.balls.style.display = visible ? 'block' : 'none';
     if (!visible) return;
-    const text = String(count);
-    if (this.squad.textContent !== text) {
-      this.squad.textContent = text;
-      this.restartAnim(this.squad, 'bump');
+    const text = `${icon}×${count}`;
+    if (this.balls.textContent !== text) {
+      this.balls.textContent = text;
+      this.restartAnim(this.balls, 'bump');
     }
-    this.squad.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+    this.balls.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
   }
 
   /** Full-screen color flash: 'bad' (red) or 'tier' (white/gold). */
@@ -309,20 +359,45 @@ export class Hud {
     }
   }
 
-  /** Title, daily challenge, and the tabbed shop (upgrades / sports / skins). */
+  /** "Shot clock expired" continue offer (rewarded ad). `seconds` is the auto-decline countdown. */
+  showExtraTimeOffer(seconds: number, extra: number, onWatch: () => void, onDecline: () => void): void {
+    this.offer.innerHTML = `
+      <div class="offer-card">
+        <div class="offer-title">TIME'S UP!</div>
+        <div class="offer-sub">Keep smashing?</div>
+        <button class="offer-watch"><span class="ad-play">▶</span> +${extra} SECONDS</button>
+        <button class="offer-no">NO THANKS <span id="offer-count">${seconds}</span></button>
+      </div>`;
+    this.offer.className = 'offer visible';
+    this.offer.querySelector('.offer-watch')!.addEventListener('click', onWatch, { once: true });
+    this.offer.querySelector('.offer-no')!.addEventListener('click', onDecline, { once: true });
+  }
+
+  setOfferCountdown(seconds: number): void {
+    const el = this.offer.querySelector('#offer-count');
+    if (el) el.textContent = String(Math.ceil(seconds));
+  }
+
+  hideOffer(): void {
+    this.offer.className = 'offer';
+    this.offer.innerHTML = '';
+  }
+
+  /** Title, daily challenge, and the tabbed shop (upgrades / worlds / skins). */
   showMenu(v: MenuView, h: MenuHandlers): void {
     const d = v.daily;
     const done = d.progress >= d.target;
     const dailyBtn = d.claimed
       ? '<span class="daily-done">CLAIMED ✓</span>'
       : done
-        ? `<button class="claim">CLAIM ${COIN}${fmt(d.reward)}</button>`
-        : `<span class="daily-reward">${COIN}${fmt(d.reward)}</span>`;
-    const tabs = (['upgrades', 'sports', 'skins'] as MenuTab[])
+        ? `<button class="claim">CLAIM ${GEM}${fmt(d.reward)}</button>`
+        : `<span class="daily-reward">${GEM}${fmt(d.reward)}</span>`;
+    const tabs = (['upgrades', 'worlds', 'store'] as MenuTab[])
       .map((t) => `<button class="tab ${t === v.tab ? 'on' : ''}" data-tab="${t}">${t.toUpperCase()}</button>`).join('');
+    const record = v.cleared ? 'CLEARED ✓' : `BEST ${v.bestPct}%`;
     this.overlay.innerHTML = `
       <div class="title small">SPORTS<br/>EVOLUTION</div>
-      <div class="world">${v.sportIcon} WORLD ${v.world} · ${v.sportName.toUpperCase()} · LEVEL ${v.level + 1}</div>
+      <div class="world">${v.sportIcon} WORLD ${v.world} · ${v.sportName.toUpperCase()} · ${record}</div>
       <div class="daily panel-ui">
         <div class="daily-head">DAILY CHALLENGE</div>
         <div class="daily-text">${d.text}</div>
@@ -334,80 +409,107 @@ export class Hud {
         <div class="tabs">${tabs}</div>
         <div class="tab-body">${this.tabBody(v)}</div>
       </div>`;
-    this.overlay.className = 'overlay visible menu';
+    this.overlay.className = `overlay visible menu ${v.tab === 'store' ? 'compact' : ''}`;
     this.root.classList.add('in-menu');
     this.setCoins(v.coins);
-    this.setLevel(v.level);
+    this.setGems(v.gems);
+    this.setWorld(v.world);
     const on = (sel: string, fn: (el: HTMLElement) => void) =>
       this.overlay.querySelectorAll<HTMLElement>(sel).forEach((el) => el.addEventListener('click', () => fn(el)));
     // UI presses must not reach DragInput (which would start the run)
     this.overlay.querySelectorAll('.panel-ui').forEach((el) => el.addEventListener('pointerdown', (e) => e.stopPropagation()));
     on('[data-tab]', (el) => h.onTab(el.dataset.tab as MenuTab));
     on('button.buy[data-id]', (el) => h.onBuy(el.dataset.id as UpgradeId));
-    on('[data-sport]', (el) => h.onSport(el.dataset.sport!));
-    on('[data-cosmetic]', (el) => h.onCosmetic(el.dataset.kind as 'skins' | 'trails', el.dataset.cosmetic!));
+    on('[data-world]', (el) => h.onWorld(el.dataset.world!));
+    on('[data-cosmetic]', (el) => h.onCosmetic(el.dataset.kind as 'skins' | 'trails' | 'jerseys', el.dataset.cosmetic!));
+    this.overlay.querySelectorAll<HTMLElement>('[data-preview]').forEach((el) => el.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('button')) return; // the buy/equip button handles itself
+      h.onPreview(el.dataset.preview!);
+    }));
     on('button.claim', () => h.onClaim());
   }
 
   private tabBody(v: MenuView): string {
-    if (v.tab === 'sports') {
-      return `<div class="sport-grid">${v.sports.map((s) => `
-        <button class="sport-card ${s.selected ? 'on' : ''}" data-sport="${s.id}">
-          <span class="sport-icon">${s.icon}</span><span class="sport-name">${s.name}</span>
-          <span class="sport-lv">LV ${s.level + 1}</span></button>`).join('')}</div>`;
+    if (v.tab === 'worlds') {
+      return `<div class="sport-grid">${v.worlds.map((w) => `
+        <button class="sport-card ${w.selected ? 'on' : ''} ${w.locked ? 'locked' : ''} ${w.cleared ? 'cleared' : ''}"
+          data-world="${w.id}" ${w.locked ? 'disabled' : ''}>
+          <span class="sport-num">${w.number}</span>
+          <span class="sport-icon">${w.locked ? '🔒' : w.icon}</span><span class="sport-name">${w.name}</span>
+          <span class="sport-lv">${w.locked ? w.lockHint : w.cleared ? 'CLEARED ✓' : `BEST ${w.bestPct}%`}</span></button>`).join('')}</div>`;
     }
-    if (v.tab === 'skins') {
-      const grid = (kind: 'skins' | 'trails', items: CosmeticCard[]) => `<div class="cos-grid">${items.map((c) => {
+    if (v.tab === 'store') {
+      const grid = (kind: 'skins' | 'trails' | 'jerseys', items: CosmeticCard[]) => `<div class="cos-grid">${items.map((c) => {
         const label = c.state === 'equipped' ? 'EQUIPPED'
           : c.state === 'owned' ? 'EQUIP'
-            : c.state === 'buy' ? `${COIN}${fmt(c.cost ?? 0)}` : '🔒';
+            : c.state === 'buy' ? `${GEM}${fmt(c.cost ?? 0)}` : '🔒';
         const disabled = c.state === 'equipped' || c.state === 'locked' || (c.state === 'buy' && !c.affordable);
-        return `<div class="cos-card ${c.state}">
-          <i class="swatch" style="background:${c.swatch}"></i><span class="cos-name">${c.name}</span>
+        const swatch = kind === 'jerseys'
+          ? `<i class="shirt" style="background:${c.swatch}"><b>${c.number ?? ''}</b></i>`
+          : `<i class="swatch" style="background:${c.swatch}"></i>`;
+        return `<div class="cos-card ${c.state} ${c.previewing ? 'previewing' : ''}" ${kind === 'jerseys' ? `data-preview="${c.id}"` : ''}>
+          ${swatch}<span class="cos-name">${c.name}</span>
           ${c.hint ? `<span class="cos-hint">${c.hint}</span>` : ''}
           <button class="cos-btn" data-kind="${kind}" data-cosmetic="${c.id}" ${disabled ? 'disabled' : ''}>${label}</button></div>`;
       }).join('')}</div>`;
-      return `<div class="cos-head">BALL SKINS</div>${grid('skins', v.skins)}<div class="cos-head">TRAILS</div>${grid('trails', v.trails)}`;
+      return `<div class="cos-head">JERSEYS <small>tap to try on</small></div>${grid('jerseys', v.jerseys)}`
+        + `<div class="cos-head">BALL SKINS</div>${grid('skins', v.skins)}<div class="cos-head">TRAILS</div>${grid('trails', v.trails)}`;
     }
     return `<div class="shop">${v.upgrades.map((u) => {
-      const filled = Math.round((u.level / u.max) * Math.min(u.max, 12));
-      const pips = `<div class="pips">${Array.from({ length: Math.min(u.max, 12) }, (_, k) => `<i class="${k < filled ? 'on' : ''}"></i>`).join('')}</div>`;
+      const shown = Math.min(u.max, 10);
+      const filled = Math.min(shown, Math.round((u.level / u.max) * shown));
+      const pips = `<div class="pips">${Array.from({ length: shown }, (_, k) => `<i class="${k < filled ? 'on' : ''}"></i>`).join('')}</div>`;
       const btn = u.cost === null
         ? '<button class="buy" disabled>MAX</button>'
         : `<button class="buy" data-id="${u.id}" ${u.affordable ? '' : 'disabled'}>${COIN}${fmt(u.cost)}</button>`;
+      const lvl = u.max >= 100 ? `LV ${u.level}` : `LV ${u.level}/${u.max}`;
       return `<div class="card"><div class="card-name">${u.name}</div><div class="card-effect">${u.effect}</div>
-        <div class="card-level">LV ${u.level}/${u.max}</div>${pips}${btn}</div>`;
+        <div class="card-level">${lvl}</div>${u.max >= 100 ? '' : pips}${btn}</div>`;
     }).join('')}</div>`;
   }
 
-  showResults(r: ResultsView, onDouble?: () => void): void {
-    const bossLine = r.knockout
-      ? `<div><span>Boss knockout ×${r.multiplier}</span><b>${COIN}${fmt(r.bossCoins)}</b></div>`
-      : `<div><span>Boss damage ${r.damagePct}%</span><b>${COIN}${fmt(r.bossCoins)}</b></div>`;
+  showResults(r: ResultsView, h: ResultsHandlers): void {
+    const newBest = !r.cleared && r.depthPct > r.prevBestPct;
+    const title = r.cleared ? 'WORLD CLEARED!' : newBest ? 'NEW BEST!' : "TIME'S UP!";
+    const sub = r.cleared
+      ? (r.nextWorldName ? `${r.nextWorldName.toUpperCase()} UNLOCKED` : 'ALL WORLDS CLEARED')
+      : `WORLD ${r.world} · ${r.sportName.toUpperCase()}`;
     this.overlay.innerHTML = `
-      <div class="title">${r.knockout ? 'KNOCKOUT!' : 'SO CLOSE!'}</div>
-      <div class="world">LEVEL ${r.level + 1} ${r.knockout ? 'CLEARED' : '· TRY AGAIN'}</div>
-      <div class="stats">
-        <div><span>SQUAD</span><b>${r.count}</b></div>
-        <div><span>TIER</span><b>${r.tier + 1}</b></div>
+      <div class="title">${title}</div>
+      <div class="world">${sub}</div>
+      <div class="depth-meter">
+        <div class="depth-pct">${r.cleared ? 100 : r.depthPct}<small>%</small></div>
+        <div class="depth-bar"><div style="width:${r.cleared ? 100 : r.depthPct}%"></div>
+          ${r.prevBestPct > 0 ? `<i style="left:${r.prevBestPct}%"></i>` : ''}</div>
+        <div class="depth-cap">${r.cleared ? 'BOSS KNOCKED OUT' : `SMASH ZONE COMPLETE · BEST ${Math.max(r.depthPct, r.prevBestPct)}%`}</div>
       </div>
       <div class="breakdown">
-        <div><span>Obstacles ${r.obstaclesDestroyed}/${r.obstaclesTotal}</span><b>${COIN}${fmt(r.obstacleCoins)}</b></div>
-        ${bossLine}
-        <div><span>Income bonus</span><b>×${r.income.toFixed(2)}</b></div>
-        <div class="total"><span>TOTAL</span><b id="r-total">${COIN}${fmt(r.total)}</b></div>
+        <div><span>Blocks smashed</span><b>${r.blocks}</b></div>
+        <div><span>Tier · balls</span><b>${r.tier + 1} · ×${r.balls}</b></div>
+        <div><span>Gems</span><b>${GEM}${fmt(r.gems)}</b></div>
+        <div class="total"><span>COINS</span><b id="r-total">${COIN}${fmt(r.coins)}</b></div>
       </div>
       ${r.doubleOffer ? `<button class="double-btn" id="double-btn"><span class="ad-play">▶</span> 2× COINS</button>` : ''}
       <div class="result-extra">${r.daily ? `<div class="r-daily">${r.daily}</div>` : ''}
         ${r.unlocks.map((u) => `<div class="r-unlock">NEW! ${u}</div>`).join('')}</div>
-      <div class="cta">TAP TO CONTINUE</div>`;
-    this.overlay.className = `overlay visible results ${r.knockout ? 'win' : 'lose'}`;
+      <div class="result-actions">
+        <button class="act act-upgrade" id="act-upgrade">UPGRADE</button>
+        ${r.cleared && r.nextWorldName
+          ? `<button class="act act-main" id="act-next">NEXT WORLD ▶</button>`
+          : `<button class="act act-main" id="act-retry">RETRY ↻</button>`}
+      </div>`;
+    this.overlay.className = `overlay visible results ${r.cleared || newBest ? 'win' : 'lose'}`;
     this.root.classList.add('in-menu');
-    const dbl = this.overlay.querySelector<HTMLButtonElement>('#double-btn');
-    if (dbl && onDouble) {
-      dbl.addEventListener('pointerdown', (e) => e.stopPropagation());
-      dbl.addEventListener('click', () => onDouble());
-    }
+    const bind = (id: string, fn: () => void) => {
+      const el = this.overlay.querySelector<HTMLButtonElement>(`#${id}`);
+      if (!el) return;
+      el.addEventListener('pointerdown', (e) => e.stopPropagation());
+      el.addEventListener('click', fn);
+    };
+    bind('double-btn', h.onDouble);
+    bind('act-retry', h.onRetry);
+    bind('act-upgrade', h.onUpgrade);
+    bind('act-next', h.onNext);
   }
 
   /** After the 2× coins ad pays out. */
