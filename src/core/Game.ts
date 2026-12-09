@@ -68,6 +68,8 @@ const WINDUP_MAX = 0.16;
 const WINDUP_SHARE = 0.5;
 /** Seconds of stumble before the results appear after a knockout. */
 const KO_PAUSE = 1.1;
+/** Boss intro (real seconds): camera swings to the boss, name card, roar. Gameplay holds still meanwhile. */
+const INTRO_TIME = 1.8;
 /** The boss rears back this long before each slam lands (the telegraph). */
 const SLAM_WINDUP = 0.45;
 /** The boss touches the hero when its front gets this close (m). */
@@ -122,6 +124,8 @@ export class Game {
   /** The boss is marching at the planted hero. */
   private bossFight = false;
   private bossSpeed = 0;
+  /** Boss intro progress in real seconds (null = not playing). */
+  private introT: number | null = null;
   /** Seconds until the boss's next slam lands. */
   private slamIn = 0;
   private winding = false;
@@ -387,6 +391,8 @@ export class Game {
     this.adTierUsed = false;
     this.bossFight = false;
     this.koT = null;
+    this.introT = null;
+    this.cameraRig.setFocus(null);
     this.hitGrace = 0;
     this.paused = false;
     this.cameraRig.setZoom(0);
@@ -582,20 +588,34 @@ export class Game {
     this.haptics.impact('medium');
   }
 
-  /** End of the zone: the hero plants and the boss marches in; it reaches them after BOSS_APPROACH seconds. */
+  /**
+   * The hero reached the plant point: a short boss intro (camera swings to the boss, name card, sting + roar, the boss
+   * rears and slams), then the fight starts — the boss marches in and reaches the hero after BOSS_APPROACH seconds.
+   */
   private startBossFight(): void {
     const boss = this.boss!;
     this.bossFight = true;
+    this.introT = 0;
+    this.pool.clear(); // shots in flight would hang mid-air while the intro holds
+    this.hud.showBoss(this.sport.boss.name);
+    this.hud.showBossCard(this.worldIndex + 1, this.sport.boss.name, INTRO_TIME - 0.25);
+    const at = boss.aimPoint;
+    this.cameraRig.setFocus(this.tmp.set(at.x - 4, at.y + 1.8, boss.frontZ + 13), at);
+    this.audio.bossSting();
+    this.haptics.impact('heavy');
+    boss.windup(0.6);
+  }
+
+  /** Intro over: hand the camera back and start the march. */
+  private beginBossMarch(): void {
+    const boss = this.boss!;
+    this.introT = null;
+    this.cameraRig.setFocus(null);
+    this.cameraRig.setZoom(0.85);
     this.bossSpeed = Math.max(0.1, (this.player.position.z - BOSS_CONTACT - boss.frontZ) / BOSS_APPROACH);
     this.slamIn = BOSS_SLAM_EVERY;
     this.winding = false;
-    this.hud.showBoss(this.sport.boss.name);
-    this.hud.showBanner(this.sport.boss.name.toUpperCase(), 'Knock it out — its slams knock balls off you!', 1.6);
-    this.cameraRig.setZoom(0.85);
-    this.cameraRig.addShake(0.3);
     this.audio.whistle();
-    this.audio.roar(0.8);
-    this.haptics.impact('heavy');
   }
 
   /**
@@ -1028,7 +1048,7 @@ export class Game {
       boss.slam();
       const at = this.tmp.set(0, 0.3, boss.frontZ);
       this.particles.burst(at, '#ffffff', { count: 40, speed: 14, ring: true, up: 1, size: 0.35, gravity: 2, life: 0.6 });
-      this.audio.knockout();
+      this.audio.slam();
       this.takeHit(SLAM_LOSS, true, 'SLAM!');
       if (this.koT !== null) return;
     }
@@ -1107,6 +1127,19 @@ export class Game {
         }
         const boss = this.boss!;
         if (!this.bossFight && boss.alive && this.distance >= PLANT_AT) this.startBossFight();
+        if (this.introT !== null) {
+          // boss intro: everything holds still except the boss's roar and the camera
+          this.introT += realDt;
+          this.player.update(realDt, this.player.position.x, 0);
+          if (this.introT > 0.6 && this.introT - realDt <= 0.6) {
+            boss.slam();
+            this.audio.slam();
+            this.cameraRig.addShake(0.5);
+            this.particles.burst(this.tmp.set(0, 0.3, boss.frontZ), '#ffffff', { count: 40, speed: 14, ring: true, up: 1, size: 0.35, gravity: 2, life: 0.6 });
+          }
+          if (this.introT >= INTRO_TIME) this.beginBossMarch();
+          break;
+        }
         if (this.bossFight) this.player.update(dt, this.input.target, 0); // planted: aim, don't run
         else this.advance(dt, ZONE_SPEED, true);
         if (this.koT !== null) break;

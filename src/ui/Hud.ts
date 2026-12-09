@@ -344,6 +344,16 @@ export class Hud {
     this.restartAnim(this.flashEl, kind);
   }
 
+  /** Boss intro name card: a dark band that slams in over the screen, then fades. */
+  showBossCard(world: number, name: string, seconds = 1.6): void {
+    const el = document.createElement('div');
+    el.className = 'boss-card';
+    el.innerHTML = `<div class="boss-card-band"><small>WORLD ${world} BOSS</small><b>${name.toUpperCase()}</b></div>`;
+    this.root.appendChild(el);
+    setTimeout(() => el.classList.add('out'), seconds * 1000);
+    setTimeout(() => el.remove(), seconds * 1000 + 450);
+  }
+
   showBanner(title: string, sub: string, seconds = 1.6): void {
     this.banner.innerHTML = `<b>${title}</b><span>${sub}</span>`;
     this.restartAnim(this.banner, 'show');

@@ -249,6 +249,24 @@ export class AudioService {
     this.burst(c, 1.6, { filter: 'highpass', freq: 2500, vol: 0.1 * intensity, attack: 0.3, delay: 0.1 });
   }
 
+  /** Boss intro sting: a low brass-like stab chord and a falling boom. */
+  bossSting(): void {
+    const c = this.ready();
+    if (!c) return;
+    [98, 147, 196, 233].forEach((f) => this.tone(c, f, 1.1, { type: 'sawtooth', vol: 0.07, attack: 0.01, to: f * 0.97 }));
+    this.tone(c, 70, 1.2, { to: 32, vol: 0.5 });
+    this.burst(c, 0.6, { filter: 'lowpass', freq: 1800, to: 150, vol: 0.35 });
+    this.roar(1.2);
+  }
+
+  /** Boss ground slam: a heavy thud with gravel. */
+  slam(): void {
+    const c = this.ready('slam', 0.3);
+    if (!c) return;
+    this.tone(c, 75, 0.5, { to: 30, vol: 0.55 });
+    this.burst(c, 0.45, { filter: 'lowpass', freq: 1200, to: 120, vol: 0.35 });
+  }
+
   bossHit(): void {
     const c = this.ready('bossHit', 0.08);
     if (c) this.tone(c, 120, 0.1, { to: 60, vol: 0.25 });
