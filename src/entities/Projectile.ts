@@ -109,7 +109,7 @@ export class ProjectilePool {
   update(dt: number): void {
     for (let i = this.active.length - 1; i >= 0; i--) {
       const p = this.active[i];
-      p.prevZ = p.pos.z;
+      if (p.age > 0) p.prevZ = p.pos.z; // a new ball keeps the sweep start its thrower gave it
       p.age += dt;
       p.life -= dt;
       if (p.life <= 0) {

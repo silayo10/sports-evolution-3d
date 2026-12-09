@@ -1,3 +1,5 @@
+import { worldPriceScale } from '../meta/Upgrades';
+
 /**
  * Pure coin / gem rules. Rewards are set per WORLD from a calibrated table, never from block HP:
  * tying coins to HP creates a feedback loop (more damage → more HP broken → more coins → more damage)
@@ -8,8 +10,8 @@
  * Coin multiplier per world (index = world). Calibrated so a no-ads player needs ~12 runs for World 1,
  * +2 runs per world after that. Re-run the calibration (see CLAUDE.md) after changing upgrades or boards.
  */
-export const WORLD_COIN_TABLE: number[] = [1.75,7.278,17.81,88.2,1070,20410,377700,8378000,164100000,2946000000,58430000000];
-const COIN_TAIL = 20;
+export const WORLD_COIN_TABLE: number[] = [3.75,2.804,2.298,2.075,1.756,1.715,1.476,1.514,1.374,1.264,1.144];
+const COIN_TAIL = 0.9;
 
 export function worldCoinScale(world: number): number {
   const t = WORLD_COIN_TABLE;
@@ -20,7 +22,7 @@ export function worldCoinScale(world: number): number {
 /** Coins for breaking a block. `row` −1 = runway warm-up block. Deeper rows pay more. */
 export function blockCoins(world: number, row: number, scale = worldCoinScale(world)): number {
   const depthBonus = row < 0 ? 0.5 : 1 + row * 0.12;
-  return Math.max(1, Math.round(4 * depthBonus * scale));
+  return Math.max(1, Math.round(4 * depthBonus * scale * worldPriceScale(world)));
 }
 
 /** Gems from a gem block (more in later worlds). */

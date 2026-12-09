@@ -9,7 +9,8 @@ import { TIER_DPS } from '../config/sports/parts';
 import { MAX_TIER, TIER_XP, tierForXp, xpToNextTier } from '../systems/evolution';
 import { applyCount, effectiveFireRate, hitsPerStep, maxGateValue, type GateDef } from '../systems/gateMath';
 import {
-  BOSS_APPROACH, LANES, ZONE_END, arrivalTime, depthFraction, rowContact,
+  BOSS_APPROACH, BOSS_PUSHBACK, BOSS_SLAM_EVERY, HIT_LOSS, LANES, SLAM_LOSS, ZONE_END, arrivalTime, ballsAfterHit,
+  depthFraction, rowContact, worldDamageScale,
 } from '../systems/smashZone';
 import { blockCoins, blockGems, bossCoins, totalCoins, worldCoinScale } from '../systems/economy';
 import {
@@ -91,48 +92,76 @@ export function simulateRun(board: BoardDef, lv: Levels, coinScale = worldCoinSc
   }
   for (const r of board.blockRows) if (r.row < 0) for (const _b of r.blocks) coins += blockCoins(board.world, -1, coinScale);
 
-  const dps = heroDps(h);
-  const fan = Math.min(h.balls, SIM_FAN);
-  const laneDps = dps * laneFocus(fan);
-  // The hero never stops: every row in their path must be broken before they reach it, with damage
-  // starting once the last gate stops absorbing shots. A crash ends the run at that row.
+  // Balls are life: DPS scales with the stack, and every hit knocks balls off.
+  const dpsFor = (balls: number) => heroDps({ ...h, balls }) * worldDamageScale(board.world);
+  let balls = h.balls;
+  const dps = dpsFor(balls);
+  // The hero never stops: a row in their path must be broken before they reach it, with damage starting once the
+  // last gate stops absorbing shots. A row they can't break in time is smashed through at the cost of balls (no
+  // coins); losing the last ball is a knockout.
   const from = board.gateRows[board.gateRows.length - 1].at;
-  let spent = 0; // seconds of lane damage needed so far
-  let crashAt: number | null = null;
+  let spent = 0; // seconds of lane damage used so far
+  let koAt: number | null = null;
   const zone = board.blockRows.filter((r) => r.row >= 0);
   for (const r of zone) {
     const hps = r.blocks.map((b) => b.hp).sort((a, b) => a - b);
     const gapLane = r.blocks.length < LANES.length; // a missing block = free lane
     const contact = rowContact(r.row);
-    if (!gapLane) spent += hps[0] / LANE_HP_FACTOR / laneDps;
-    if (spent > arrivalTime(from, contact)) {
-      crashAt = contact;
-      break;
+    if (gapLane) continue;
+    const need = hps[0] / LANE_HP_FACTOR / (dpsFor(balls) * laneFocus(balls));
+    const arrive = arrivalTime(from, contact);
+    if (spent + need > arrive) {
+      balls = ballsAfterHit(balls, HIT_LOSS, true);
+      if (balls === 0) {
+        koAt = contact;
+        break;
+      }
+      spent = arrive;
+      continue;
     }
-    if (!gapLane) coins += blockCoins(board.world, r.row, coinScale);
+    spent += need;
+    coins += blockCoins(board.world, r.row, coinScale);
     if (r.blocks.some((b) => b.gem)) gems += blockGems(board.world) * 0.5;
   }
   let cleared = false;
-  if (crashAt === null) {
-    // spare time from the zone + the boss's march; the whole fan hits the wide boss
-    const slack = arrivalTime(from, ZONE_END) - spent;
-    cleared = board.bossHp / dps <= slack + BOSS_APPROACH;
+  if (koAt === null) {
+    // Spare zone time goes into the boss; then it marches, slamming every BOSS_SLAM_EVERY s, swatting on contact
+    // and staggering back. The whole stack hits the wide boss.
+    let hp = board.bossHp - dpsFor(balls) * Math.max(0, arrivalTime(from, ZONE_END) - spent);
+    const dt = 0.05;
+    let t = 0;
+    let march = 0;
+    let nextSlam = BOSS_SLAM_EVERY;
+    while (hp > 0 && balls > 0 && t < 120) {
+      hp -= dpsFor(balls) * dt;
+      t += dt;
+      march += dt;
+      if (t >= nextSlam) {
+        balls = ballsAfterHit(balls, SLAM_LOSS, true);
+        nextSlam += BOSS_SLAM_EVERY;
+      }
+      if (march >= BOSS_APPROACH && balls > 0) {
+        balls = ballsAfterHit(balls, HIT_LOSS, true);
+        march *= 1 - BOSS_PUSHBACK;
+      }
+    }
+    cleared = hp <= 0;
     if (cleared) coins += bossCoins(board.world, coinScale);
   }
-  const depth = crashAt === null ? 1 : depthFraction(crashAt);
+  const depth = koAt === null ? 1 : depthFraction(koAt);
   return { depth, cleared, coins, gems: Math.floor(gems), dpsAtZone: dps };
 }
 
 const BUY_ORDER: UpgradeId[] = ['power', 'fireRate', 'multishot', 'income', 'startTier'];
 
 /** Casual buyer: after each run keep buying the cheapest affordable upgrade. */
-export function spendCoins(lv: Levels, coins: number): { lv: Levels; coins: number } {
+export function spendCoins(lv: Levels, coins: number, world = 0): { lv: Levels; coins: number } {
   const next = { ...lv };
   for (;;) {
     let best: UpgradeId | null = null;
     let bestCost = Infinity;
     for (const id of BUY_ORDER) {
-      const c = upgradeCost(id, next[id]);
+      const c = upgradeCost(id, next[id], world);
       if (c !== null && c <= coins && c < bestCost) { best = id; bestCost = c; }
     }
     if (!best) return { lv: next, coins };
@@ -163,22 +192,19 @@ export function playWorld(
     const r = simulateRun(board, lv, coinScale);
     depths.push(Math.round(r.depth * 100));
     coins += totalCoins(r.coins, incomeMultiplier(lv.income)) * coinBoost;
-    ({ lv, coins } = spendCoins(lv, coins));
+    ({ lv, coins } = spendCoins(lv, coins, board.world));
     if (r.cleared) break;
   }
   return { world: board.world, runs, depths, levels: { ...lv }, coinsLeft: coins };
 }
 
-/** Plays worlds in order, carrying upgrades and coins forward. `coinBoost` models watching 2× ads. */
+/**
+ * Plays worlds in order. Each world is a fresh climb: upgrades and coins start at 0 (per-world wallets).
+ * `coinBoost` models watching 2× ads.
+ */
 export function simulateCampaign(worlds: number, coinBoost = 1, maxRuns = 200): WorldSim[] {
-  let lv = freshLevels();
-  let coins = 0;
   const out: WorldSim[] = [];
-  for (let w = 0; w < worlds; w++) {
-    const res = playWorld(boardFor(w), lv, coins, coinBoost, maxRuns);
-    ({ levels: lv, coinsLeft: coins } = res);
-    out.push(res);
-  }
+  for (let w = 0; w < worlds; w++) out.push(playWorld(boardFor(w), freshLevels(), 0, coinBoost, maxRuns));
   return out;
 }
 
@@ -186,14 +212,14 @@ export function simulateCampaign(worlds: number, coinBoost = 1, maxRuns = 200): 
 export const TARGET_RUNS = (world: number): number => 12 + world * 2;
 
 /**
- * Finds each world's coin multiplier so a no-ads player needs TARGET_RUNS(world) runs, given what they
- * carried in from earlier worlds. More coins → fewer runs (monotonic, no feedback), so bisection is stable.
+ * Finds each world's coin multiplier so a no-ads player starting the world fresh (0 upgrades, 0 coins) needs
+ * TARGET_RUNS(world) runs. More coins → fewer runs (monotonic, no feedback), so bisection is stable.
  * Prints a table for economy.WORLD_COIN_TABLE. Dev tool, not used at runtime.
  */
 export function calibrateCoinTable(worlds: number): number[] {
   const table: number[] = [];
-  let lv = freshLevels();
-  let coins = 0;
+  const lv = freshLevels();
+  const coins = 0;
   for (let w = 0; w < worlds; w++) {
     const board = boardFor(w);
     const target = TARGET_RUNS(w);
@@ -207,7 +233,6 @@ export function calibrateCoinTable(worlds: number): number[] {
     }
     const scale = Number(hi.toPrecision(4));
     table.push(scale);
-    ({ levels: lv, coinsLeft: coins } = playWorld(board, lv, coins, 1, 200, scale));
   }
   return table;
 }

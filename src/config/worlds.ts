@@ -69,7 +69,7 @@ export function boardFor(world: number): BoardDef {
     // 1–2 small blocks you can dodge or shoot for coins; the first one teaches "shoot to break".
     const n = i === 0 ? 1 : 1 + Math.floor(rnd() * 2);
     const lanes = i === 0 ? [1, 2] : shuffle([0, 1, 2, 3], rnd).slice(0, n);
-    const hp = Math.max(1, Math.round((3 + i * 4) * Math.sqrt(scale)));
+    const hp = Math.max(1, Math.round((3 + i * 4) * scale));
     return {
       at, row: -1,
       blocks: lanes.map((l) => ({ kind: i % 2, x: i === 0 ? 0 : LANES[l], hp, gem: false })).slice(0, i === 0 ? 1 : n),

@@ -26,6 +26,8 @@ export class FireSystem {
    */
   windupLead: ((fireRate: number) => number) | null = null;
   onWindup: ((lead: number) => void) | null = null;
+  /** World damage multiplier (smashZone.worldDamageScale): upgrades restart every world, damage scales instead. */
+  damageScale = 1;
   /** Lob apex (m) for arcing throws (kit.arc); 0 = straight. */
   arc = 0;
   /** Arcing throws: distance ahead + height of what the ball will land on in lane x (null = nothing in range). */
@@ -60,7 +62,7 @@ export class FireSystem {
 
   private volley(forwardSpeed: number, balls: number, power: number): void {
     const k = Math.max(1, Math.min(balls, MAX_FAN));
-    const damage = (this.tier.damage * power * balls) / k;
+    const damage = (this.tier.damage * this.damageScale * power * balls) / k;
     this.player.launchPoint(tmp, this.arc > 0);
     const aim = this.arc > 0 ? this.aimAt?.(this.player.position.x, tmp.z) ?? null : null;
     const arcLen = THREE.MathUtils.clamp(aim?.dist ?? DEFAULT_LOB, MIN_LOB, RANGE);
@@ -80,7 +82,9 @@ export class FireSystem {
       p.pos.x += ox;
       p.pos.y += oy + lift;
       p.pos.z += oz;
-      p.prevZ = p.pos.z;
+      // Hit tests sweep from prevZ to pos.z. Start the sweep at the hero, not the spawn point: balls can spawn
+      // ahead of the hand (stagger, forward hand), and a hero pressed against a block must still hit its face.
+      p.prevZ = Math.max(p.pos.z, this.player.position.z);
       const vz = forwardSpeed + this.tier.projectileSpeed;
       const bloom = BLOOM * (0.6 + Math.random() * 0.8);
       p.vel.set(ox * bloom, oy * bloom, -vz);

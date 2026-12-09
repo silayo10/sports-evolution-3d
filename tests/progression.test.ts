@@ -4,7 +4,7 @@ import { SPORTS } from '../src/config/sportsConfig';
 import { TARGET_RUNS, freshLevels, simulateCampaign, simulateRun } from '../src/sim/progression';
 import { WORLD_COIN_TABLE } from '../src/systems/economy';
 import {
-  LANES, RUNWAY_SPEED, ZONE_ROWS, ZONE_SPEED, arrivalTime, bossHp, depthFraction, rowAt, rowContact, rowHp, ZONE_START, ZONE_LEN,
+  HIT_LOSS, LANES, RUNWAY_SPEED, SLAM_LOSS, ZONE_ROWS, ZONE_SPEED, arrivalTime, ballsAfterHit, bossHp, depthFraction, rowAt, rowContact, rowHp, ZONE_START, ZONE_LEN,
 } from '../src/systems/smashZone';
 
 /**
@@ -78,12 +78,30 @@ describe('no-stop smash zone', () => {
     expect(rowContact(0)).toBeLessThan(rowAt(0));
     expect(rowContact(1) - rowContact(0)).toBeCloseTo(rowAt(1) - rowAt(0));
   });
-  it('a weak hero crashes early, a strong one reaches and beats the boss', () => {
-    const weak = simulateRun(boardFor(1), freshLevels());
-    expect(weak.cleared).toBe(false);
-    expect(weak.depth).toBeLessThan(0.2);
+  it('every world is a fresh climb: a fresh hero crashes early, a strong one reaches and beats the boss', () => {
+    for (let w = 0; w < SPORTS.length; w++) {
+      const fresh = simulateRun(boardFor(w), freshLevels());
+      expect(fresh.cleared).toBe(false);
+      expect(fresh.depth).toBeGreaterThan(0.15);
+      expect(fresh.depth).toBeLessThan(0.45);
+    }
     const strong = simulateRun(boardFor(0), { ...freshLevels(), power: 60 });
     expect(strong.depth).toBe(1);
     expect(strong.cleared).toBe(true);
+  });
+});
+
+describe('balls are life', () => {
+  it('a hit knocks off half the stack (at least one)', () => {
+    expect(ballsAfterHit(10, HIT_LOSS, true)).toBe(5);
+    expect(ballsAfterHit(3, HIT_LOSS, true)).toBe(1);
+    expect(ballsAfterHit(2, HIT_LOSS, true)).toBe(1);
+    expect(ballsAfterHit(40, SLAM_LOSS, true)).toBe(30);
+    expect(ballsAfterHit(2, SLAM_LOSS, true)).toBe(1);
+  });
+  it('the last ball is a knockout in the zone, never on the runway', () => {
+    expect(ballsAfterHit(1, HIT_LOSS, true)).toBe(0);
+    expect(ballsAfterHit(1, HIT_LOSS, false)).toBe(1);
+    expect(ballsAfterHit(5, HIT_LOSS, false)).toBe(2);
   });
 });
