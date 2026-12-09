@@ -41,7 +41,7 @@ export class CanvasLabel {
     }
     // shrink the font until the text (plus its outline) fits the canvas: long titles must never be cut off
     let px = this.opts.px ?? Math.round(H * 0.62);
-    const font = (size: number) => `900 ${size}px "Arial Black", Arial, sans-serif`;
+    const font = (size: number) => `${size}px "Lilita One", "Arial Black", Arial, sans-serif`;
     ctx.font = font(px);
     const room = W - (this.opts.pill ? H * 0.6 : 0) - 24;
     const wide = ctx.measureText(text).width;

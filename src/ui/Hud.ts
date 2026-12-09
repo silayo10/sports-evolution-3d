@@ -1,3 +1,4 @@
+import { ICONS } from './icons';
 import type { TierConfig } from '../config/types';
 import type { UpgradeId } from '../meta/Upgrades';
 import { fmt } from './format';
@@ -127,7 +128,9 @@ export interface ResultsHandlers {
   onNext(): void;
 }
 
+
 const COIN = '<i class="coin"></i>';
+const TAB_ICON: Record<MenuTab, string> = { upgrades: ICONS.upgrade, worlds: ICONS.map, store: ICONS.shirt };
 const GEM = '<i class="gem"></i>';
 const FLY_POOL = 16;
 
@@ -239,9 +242,9 @@ export class Hud {
   }
 
   setSettings(sound: boolean, haptics: boolean): void {
-    this.soundBtn.textContent = sound ? '🔊' : '🔇';
+    this.soundBtn.innerHTML = sound ? ICONS.sound : ICONS.mute;
     this.soundBtn.classList.toggle('off', !sound);
-    this.hapticsBtn.textContent = '📳';
+    this.hapticsBtn.innerHTML = ICONS.vibrate;
     this.hapticsBtn.classList.toggle('off', !haptics);
   }
 
@@ -392,7 +395,7 @@ export class Hud {
         ? `<button class="claim">CLAIM ${GEM}${fmt(d.reward)}</button>`
         : `<span class="daily-reward">${GEM}${fmt(d.reward)}</span>`;
     const tabs = (['upgrades', 'worlds', 'store'] as MenuTab[])
-      .map((t) => `<button class="tab ${t === v.tab ? 'on' : ''}" data-tab="${t}">${t.toUpperCase()}</button>`).join('');
+      .map((t) => `<button class="tab ${t === v.tab ? 'on' : ''}" data-tab="${t}">${TAB_ICON[t]}${t.toUpperCase()}</button>`).join('');
     const record = v.cleared ? 'CLEARED ✓' : `BEST ${v.bestPct}%`;
     this.overlay.innerHTML = `
       <div class="title small">SPORTS<br/>EVOLUTION</div>
@@ -424,6 +427,9 @@ export class Hud {
     // UI presses must not reach DragInput (which would start the run)
     this.overlay.querySelectorAll('.panel-ui').forEach((el) => el.addEventListener('pointerdown', (e) => e.stopPropagation()));
     on('[data-tab]', (el) => h.onTab(el.dataset.tab as MenuTab));
+    const body = this.overlay.querySelector<HTMLElement>('.tab-body');
+    const sel = this.overlay.querySelector<HTMLElement>('.map-node.on');
+    if (body && sel) body.scrollTop = sel.offsetTop - body.clientHeight / 2;
     on('button.buy[data-id]', (el) => h.onBuy(el.dataset.id as UpgradeId));
     on('[data-world]', (el) => h.onWorld(el.dataset.world!));
     on('[data-cosmetic]', (el) => h.onCosmetic(el.dataset.kind as 'skins' | 'trails' | 'jerseys', el.dataset.cosmetic!));
@@ -436,15 +442,40 @@ export class Hud {
     on('#bonus-menu', () => h.onBonus());
   }
 
+  /**
+   * World map: a winding trail of world nodes, World 1 at the bottom climbing upward. Cleared nodes are gold with a
+   * check, the selected one pulses with a pin, locked ones are grey with a padlock; the trail is gold up to the
+   * furthest unlocked world.
+   */
+  private worldMap(worlds: WorldCard[]): string {
+    const STEP = 86;
+    const xs = [26, 54, 78, 54];
+    const n = worlds.length;
+    const h = n * STEP + 30;
+    const pos = worlds.map((_, i) => ({ x: xs[i % xs.length], y: h - 50 - i * STEP }));
+    const frontier = worlds.reduce((k, w, i) => (w.locked ? k : i), 0);
+    const seg = (from: number, to: number, cls: string) => {
+      if (to <= from) return '';
+      const pts = pos.slice(from, to + 1).map((p) => `${p.x},${p.y}`).join(' ');
+      return `<polyline class="${cls}" points="${pts}" />`;
+    };
+    const path = `<svg class="map-path" viewBox="0 0 100 ${h}" preserveAspectRatio="none" style="height:${h}px">
+      ${seg(frontier, n - 1, 'trail-locked')}${seg(0, frontier, 'trail-open')}</svg>`;
+    const nodes = worlds.map((w, i) => {
+      const p = pos[i];
+      const status = w.locked ? `${ICONS.lock}<span>${w.lockHint}</span>`
+        : w.cleared ? `${ICONS.check}<span>CLEARED</span>` : `<span>BEST ${w.bestPct}%</span>`;
+      return `<button class="map-node ${w.selected ? 'on' : ''} ${w.locked ? 'locked' : ''} ${w.cleared ? 'cleared' : ''}"
+        data-world="${w.id}" ${w.locked ? 'disabled' : ''} style="left:${p.x}%;top:${p.y}px">
+        ${w.selected ? '<i class="map-pin"></i>' : ''}
+        <span class="map-disc"><b>${w.icon}</b><em>${w.number}</em></span>
+        <span class="map-name">${w.name}</span><span class="map-status">${status}</span></button>`;
+    }).join('');
+    return `<div class="world-map" style="height:${h}px">${path}${nodes}</div>`;
+  }
+
   private tabBody(v: MenuView): string {
-    if (v.tab === 'worlds') {
-      return `<div class="sport-grid">${v.worlds.map((w) => `
-        <button class="sport-card ${w.selected ? 'on' : ''} ${w.locked ? 'locked' : ''} ${w.cleared ? 'cleared' : ''}"
-          data-world="${w.id}" ${w.locked ? 'disabled' : ''}>
-          <span class="sport-num">${w.number}</span>
-          <span class="sport-icon">${w.locked ? '🔒' : w.icon}</span><span class="sport-name">${w.name}</span>
-          <span class="sport-lv">${w.locked ? w.lockHint : w.cleared ? 'CLEARED ✓' : `BEST ${w.bestPct}%`}</span></button>`).join('')}</div>`;
-    }
+    if (v.tab === 'worlds') return this.worldMap(v.worlds);
     if (v.tab === 'store') {
       const grid = (kind: 'skins' | 'trails' | 'jerseys', items: CosmeticCard[]) => `<div class="cos-grid">${items.map((c) => {
         const label = c.state === 'equipped' ? 'EQUIPPED'
