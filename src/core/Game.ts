@@ -27,7 +27,7 @@ import {
 import { MAX_TIER, TIER_XP, tierForXp, tierProgress, xpToNextTier } from '../systems/evolution';
 import { blockCoins, blockGems, bossCoins, bossGems, totalCoins } from '../systems/economy';
 import {
-  BOSS_APPROACH, BOSS_AT, PORTAL_AT, PORTAL_SPEED, REVIVE_ROWS, RUNWAY_SPEED, ZONE_END, ZONE_LEN, ZONE_SPEED, ZONE_START,
+  BLOCK_HALF_DEPTH, BOSS_APPROACH, BOSS_AT, PORTAL_AT, PORTAL_SPEED, REVIVE_ROWS, RUNWAY_SPEED, ZONE_END, ZONE_LEN, ZONE_SPEED, ZONE_START,
   depthFraction,
 } from '../systems/smashZone';
 import {
@@ -226,6 +226,8 @@ export class Game {
       this.fire.windupLead = (rate) => Math.min(WINDUP_MAX, WINDUP_SHARE / rate);
       this.fire.onWindup = (lead) => this.player.windup(lead);
     }
+    this.fire.arc = sport.kit.arc ?? 0;
+    this.fire.aimAt = (x, z) => this.aimAt(x, z);
     this.fire.onVolley = () => {
       if (this.state === 'run' || this.state === 'smash') this.audio.shoot(this.sport.sound, this.run.tier);
     };
@@ -843,6 +845,11 @@ export class Game {
       q.rot.copy(p.rot);
       q.life = p.life;
       q.age = p.age;
+      q.arc = p.arc;
+      q.arcLen = p.arcLen;
+      q.z0 = p.z0;
+      q.y0 = p.y0;
+      q.y1 = p.y1;
       q.damage = p.damage;
       q.resetTrail();
     }
@@ -925,6 +932,15 @@ export class Game {
       this.bossDmgAccum = 0;
     }
     if (this.bossFight) this.hud.setBossHp(boss.hp / boss.maxHp);
+  }
+
+  /** Arcing throws land on the next live block in the lane, or on the boss. */
+  private aimAt(x: number, z: number): { dist: number; height: number } | null {
+    const b = this.blocks.nextInLane(x, z, 60);
+    if (b) return { dist: z - (b.z + BLOCK_HALF_DEPTH), height: b.height * 0.7 };
+    const boss = this.boss;
+    if (boss?.alive && z - boss.frontZ < 60) return { dist: z - boss.frontZ, height: boss.baseY + boss.height * 0.55 };
+    return null;
   }
 
   // ── movement ──────────────────────────────────────────────

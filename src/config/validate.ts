@@ -45,6 +45,10 @@ export function validateSport(s: SportConfig): string[] {
     k.gear.forEach((g, i) => checkModel({ parts: g.parts }, `kit.gear[${i}] (${g.bone})`, errors));
     if (k.hold !== undefined && k.hold !== 'equipment' && k.hold !== 'ball') errors.push(`kit.hold must be 'equipment' or 'ball'`);
     if (k.hold === 'ball' && k.throwStyle === 'kick') errors.push(`kit.hold 'ball' needs a hand throw style, not 'kick'`);
+    if (k.throwStyle === 'shot' && k.hold !== 'ball') errors.push(`kit.throwStyle 'shot' needs hold: 'ball'`);
+    if (k.holdHand !== undefined && k.holdHand !== 'right' && k.holdHand !== 'left') errors.push('kit.holdHand must be right or left');
+    if (k.holdHand !== undefined && k.hold !== 'ball') errors.push(`kit.holdHand needs hold: 'ball'`);
+    if (k.arc !== undefined && !(k.arc >= 0 && k.arc <= 4)) errors.push('kit.arc must be 0..4 m');
   }
   for (const [k, v] of Object.entries(s.arena)) {
     if (!HEX.test(v)) errors.push(`arena.${k}: bad color ${v}`);

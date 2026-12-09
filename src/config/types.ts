@@ -103,7 +103,8 @@ export interface GearPiece {
 export type HairId = 'buzzed' | 'simpleparted' | 'long' | 'buns' | 'buzzedfemale';
 
 /** How the hero launches: maps to an animation clip (or the procedural kick). */
-export type ThrowStyle = 'overhand' | 'swing' | 'swingLow' | 'overhead' | 'push' | 'jab' | 'kick';
+/** 'shot' (basketball jump shot) and 'kick' are procedural; the rest map to animation clips. */
+export type ThrowStyle = 'overhand' | 'swing' | 'swingLow' | 'overhead' | 'push' | 'jab' | 'kick' | 'shot';
 
 /** Sport-specific athlete: body, build, uniform cut, gear and throwing motion. Jersey colors come from the store. */
 export interface KitConfig {
@@ -129,6 +130,13 @@ export interface KitConfig {
    * frame (the tier's `equipment` model is not drawn; `equipmentName` still names the tier).
    */
   hold?: 'equipment' | 'ball';
+  /**
+   * Hand that holds the ball (hold: 'ball'). 'left' = the ball is held up in front with the left hand and struck by
+   * the right arm's throw (volleyball serve/spike). Default 'right'.
+   */
+  holdHand?: 'right' | 'left';
+  /** Apex (m) of a lob the ball flies in, landing on the block it's aimed at (basketball shot). 0/absent = straight. */
+  arc?: number;
 }
 
 export type JerseyPattern = 'solid' | 'hoops' | 'stripes' | 'pinstripes' | 'sash' | 'yoke' | 'halves' | 'gradient';

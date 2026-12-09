@@ -91,6 +91,7 @@ export class Player {
   /** Hide the launcher (store showcase: it would cover the jersey). */
   showLauncher(on: boolean): void {
     this.mount.visible = on;
+    this.visual.setHolding(on);
   }
 
   setJersey(j: ResolvedJersey): void {
@@ -103,9 +104,9 @@ export class Player {
   }
 
   /** Where the next throw leaves from, in world space. */
-  launchPoint(out: THREE.Vector3): THREE.Vector3 {
+  launchPoint(out: THREE.Vector3, fromHand = false): THREE.Vector3 {
     this.muzzle.getWorldPosition(out);
-    if (this.holdsBall) out.y = Math.min(out.y, this.root.position.y + MAX_LAUNCH_Y);
+    if (this.holdsBall && !fromHand) out.y = Math.min(out.y, this.root.position.y + MAX_LAUNCH_Y);
     return out;
   }
 

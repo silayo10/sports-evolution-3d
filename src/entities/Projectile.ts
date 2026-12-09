@@ -4,6 +4,8 @@ import { InstancedModel } from '../render/InstancedModel';
 
 /** World scale for projectiles so they read clearly on a phone screen. */
 const PROJECTILE_SCALE = 1.5;
+/** Lobbed balls never sink below this (m). */
+const ARC_FLOOR = 0.3;
 /** Positions remembered for ribbon trails (newest first). */
 export const TRAIL_LEN = 8;
 
@@ -15,6 +17,15 @@ export class Projectile {
   life = 0;
   age = 0;
   damage = 0;
+  /**
+   * Lob (0 = straight): apex height above the straight line from launch (z0, y0) to the landing point
+   * `arcLen` metres ahead at height `y1`. Past the landing point the ball keeps falling (a miss drops).
+   */
+  arc = 0;
+  arcLen = 1;
+  z0 = 0;
+  y0 = 0;
+  y1 = 0;
   /** Trail history ring buffer. */
   readonly hist = new Float32Array(TRAIL_LEN * 3);
   histHead = 0;
@@ -64,6 +75,7 @@ export class ProjectilePool {
     const p = this.free.pop();
     if (!p) return null;
     p.age = 0;
+    p.arc = 0;
     p.rot.set(0, 0, 0);
     this.active.push(p);
     return p;
@@ -102,6 +114,10 @@ export class ProjectilePool {
         continue;
       }
       p.pos.addScaledVector(p.vel, dt);
+      if (p.arc > 0) {
+        const u = (p.z0 - p.pos.z) / p.arcLen;
+        p.pos.y = Math.max(ARC_FLOOR, p.y0 + (p.y1 - p.y0) * u + p.arc * 4 * u * (1 - u));
+      }
       if (dt > 0) p.pushHist();
       switch (this.spin) {
         case 'spiral': p.rot.z += dt * 22; break;

@@ -54,7 +54,8 @@ src/
                      CharacterAssets.ts (loads athlete GLBs + clips once, null → fallback), Uniform.ts (jersey/shorts/
                      socks/shoes generated from the body mesh + pattern shader + number decal),
                      CanvasLabel.ts (outlined text on a plane: HP counters, zone + flag labels),
-                     InstancedModel.ts (many copies of a ModelSpec, 2 draw calls/part), CameraRig.ts (follow, zoom, shake)
+                     InstancedModel.ts (many copies of a ModelSpec, 2 draw calls/part), CameraRig.ts (follow, zoom, shake),
+                     ArmIK.ts (two-bone arm IK on top of the mixer: jump shot, ball held up)
   input/             DragInput.ts (pointer events → lateral target; pure dragToLateral())
   world/             Track.ts (recycled raised track strip, TRACK_RISE), Scenery.ts (per-sport sky dome, ground, water,
                      instanced edge segments + props, follows the player), Arena.ts (sky, fog, lights), FinishLine.ts (zone line),
@@ -191,8 +192,9 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
 - **Gear offsets** are from the bone's rest position in athlete space (Y up, front −Z, metres); the rest pose is a T-pose.
   `RiggedVisual.attachToBone` converts through the bind matrices.
 - **Throw styles → clips:** overhand `OverhandThrow`, swing `Sword_Regular_A` (bats/rackets), swingLow `Sword_Regular_B`
-  (hockey sweeps), overhead `Sword_Regular_C` (golf drive, volleyball spike), push `Spell_Simple_Shoot`, jab
-  `Punch_Cross`; `kick` is procedural (thigh local −X). Throws play on the upper body only (filtered clip, weight 3) at
+  (hockey sweeps), overhead `Sword_Regular_C` (golf drive), push `Spell_Simple_Shoot` (unused: it barely moves), jab
+  `Punch_Cross`; `kick` is procedural (thigh local −X); `shot` is a procedural basketball jump shot (ArmIK: set point →
+  load → release up and out at `SHOT_RELEASE` 0.45, left guide hand). Throws play on the upper body only (filtered clip, weight 3) at
   most once per `THROW_TIME`, so legs keep running and balls still fire at the real rate. New clips: add the name to
   `CLIPS` in `scripts/build-characters.mjs`, rebuild, then map it in `THROW_CLIP`.
 - **Uniform** (`render/Uniform.ts`): garments are the body's own triangles picked by dominant bone + bind-pose height,
@@ -207,6 +209,10 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
   `min(0.16, 0.5/rate)` s before each volley; `RiggedVisual.windup` starts the throw so the clip's release frame
   (`RELEASE_FRAC`, measured: OverhandThrow 0.25) lands on the volley, alternating two copies of the clip with a short
   cross-fade. Launch height is capped at 1.7 m. The tier's `equipment` model isn't drawn; `equipmentName` still names it.
+  Hand throwers: football (overhand), basketball (`shot` + `arc: 1.3`), volleyball (`holdHand: 'left'`: ArmIK keeps the
+  ball raised in the left hand, the right arm's OverhandThrow strikes it; the ball leaves from the left hand).
+- **Lobs** (`kit.arc`): `FireSystem.aimAt` finds the next live block in the lane (or the boss) and each ball flies a
+  parabola from the hand to that block's face (apex `arc` × clamp(dist/14, 0.5, 1.4)); collision stays z/x only.
 - **Fallback:** if `loadCharacterAssets()` fails or times out (20 s) the game runs with `ProceduralVisual`.
 
 ## How to add a new sport
@@ -310,6 +316,7 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [x] Smash Zone: no shot clock — running into a block (or being reached by the boss) is a crash; `revive` ad replaces
       `extra_time`; Shot Clock upgrade retired with a refund; zone speed 6, `WORLD_HP_SCALE` 8, coin table recalibrated
 - [x] Football quarterback throws the ball by hand (`kit.hold: 'ball'`) synced to the release frame; tiers renamed
+- [x] Basketball jump shot with an arc onto the target block; volleyball holds the ball up left-handed and strikes right
 
 **Next up:** Phase 9 (premium polish). Also still open: real ad adapter behind `createAdService()`; native projects on a Mac.
 

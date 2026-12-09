@@ -140,6 +140,18 @@ export class BlockField {
     return null;
   }
 
+  /** First live block a ball flying straight down lane x from z would hit (arcing throws aim at it). */
+  nextInLane(x: number, z: number, range: number): Block | null {
+    const d = -z;
+    for (const r of this.rows) {
+      const front = r.at - BLOCK_HALF_DEPTH;
+      if (front < d) continue;
+      if (front > d + range) break;
+      for (const b of r.blocks) if (b.alive && Math.abs(x - b.x) <= BLOCK_HALF_WIDTH) return b;
+    }
+    return null;
+  }
+
   /**
    * Rewarded revive: break every live block in the hero's lane over the next `rows` rows (the one they hit
    * included). Returns the broken blocks so the game can pay them out.

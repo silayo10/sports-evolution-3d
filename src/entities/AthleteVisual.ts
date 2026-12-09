@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { solveArm } from '../render/ArmIK';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { ArenaTheme, SportConfig, ThrowStyle } from '../config/types';
 import type { ResolvedJersey } from '../config/jerseys';
@@ -20,6 +21,8 @@ export interface AthleteVisual {
   update(dt: number, speed: number): void;
   /** Hand-thrown balls: start the throw so the release lands `lead` seconds from now. */
   windup(lead: number): void;
+  /** Hand-held ball shown (false hides it, e.g. store showcase): arms drop any ball-holding pose. */
+  setHolding(on: boolean): void;
   onThrow(): void;
   celebrate(win: boolean): void;
   stumble(): void;
@@ -61,6 +64,8 @@ export class ProceduralVisual implements AthleteVisual {
 
   windup(): void {}
 
+  setHolding(): void {}
+
   mountPosition(): boolean {
     return false;
   }
@@ -93,15 +98,54 @@ const THROW_CLIP: Record<ThrowStyle, string | null> = {
   push: 'Spell_Simple_Shoot',
   jab: 'Punch_Cross',
   kick: null,
+  shot: null,
 };
 const UPPER = /^(spine_02|spine_03|neck_01|Head|clavicle_[lr]|upperarm_[lr]|lowerarm_[lr]|hand_[lr])\./;
+/** Fraction of the procedural jump shot at which the ball leaves the hand. */
+const SHOT_RELEASE = 0.45;
 /** Seconds one throw animation takes on screen (clips are sped up to fit). */
 const THROW_TIME = 0.55;
 /**
  * Where in each clip the ball leaves the hand (0..1), measured by sampling hand_r over the clip:
  * OverhandThrow winds up (hand back + up) until ~0.2, passes over the head at 0.25, follows through by 0.3.
  */
-const RELEASE_FRAC: Partial<Record<ThrowStyle, number>> = { overhand: 0.25 };
+const RELEASE_FRAC: Partial<Record<ThrowStyle, number>> = { overhand: 0.25, shot: SHOT_RELEASE };
+
+/*
+ * Procedural poses, in athlete space (X right, Y up, front −Z; metres at build 1.0). Arms reach ~0.62 m from a
+ * shoulder at ~(±0.2, 1.55, 0); targets past that are clamped to a straight arm.
+ */
+/** Basketball jump shot (right hand): set point at the chest → load above the forehead → release up and out. */
+const SHOT_KEYS: [number, THREE.Vector3][] = [
+  [0, new THREE.Vector3(0.16, 1.3, -0.4)],
+  [0.32, new THREE.Vector3(0.14, 1.78, -0.16)],
+  [SHOT_RELEASE, new THREE.Vector3(0.16, 2.1, -0.45)],
+  [0.72, new THREE.Vector3(0.16, 2.08, -0.5)],
+  [1, new THREE.Vector3(0.18, 1.6, -0.4)],
+];
+/** Guide hand rides on the side of the ball until the release. */
+const GUIDE_OFFSET = new THREE.Vector3(-0.2, -0.02, 0.06);
+/** Volleyball: the left hand holds the ball up in front, where the right arm's swing comes over the top. */
+const HOLD_UP = new THREE.Vector3(0.02, 1.95, -0.38);
+const POLE_SHOT = new THREE.Vector3(0.35, -0.5, -1);
+const POLE_GUIDE = new THREE.Vector3(-1, -0.3, -0.2);
+const POLE_HOLD = new THREE.Vector3(-1, -0.6, -0.4);
+/** Ball centre relative to the holding hand bone (the palm is under / behind the ball), athlete space. */
+const BALL_IN_HAND: Partial<Record<ThrowStyle, THREE.Vector3>> = { shot: new THREE.Vector3(0, 0.12, -0.06) };
+const BALL_ON_LEFT = new THREE.Vector3(0, 0.13, -0.03);
+
+function keyAt(keys: [number, THREE.Vector3][], t: number, out: THREE.Vector3): THREE.Vector3 {
+  for (let i = 1; i < keys.length; i++) {
+    if (t <= keys[i][0]) {
+      const [t0, a] = keys[i - 1];
+      const [t1, b] = keys[i];
+      const u = THREE.MathUtils.smoothstep((t - t0) / (t1 - t0), 0, 1);
+      return out.lerpVectors(a, b, u);
+    }
+  }
+  return out.copy(keys[keys.length - 1][1]);
+}
+const ik = { target: new THREE.Vector3(), pole: new THREE.Vector3(), tmp: new THREE.Vector3() };
 /** The athlete model is 1.81 m; scale up to match the camera framing tuned for the old 2 m rig. */
 const ATHLETE_SCALE = 1.1;
 
@@ -125,7 +169,12 @@ export class RiggedVisual implements AthleteVisual {
   private handFade = 1;
   private handFadeTime = 0.08;
   private readonly holdBall: boolean;
+  private readonly holdLeft: boolean;
   private readonly releaseFrac: number;
+  /** Procedural jump shot progress (0..1, 1 = idle) and its length in seconds. */
+  private shotT = 1;
+  private shotDur = 0.4;
+  private holding = true;
   private current: THREE.AnimationAction | null = null;
   private throwT = 1;
   private kickT = 1;
@@ -139,6 +188,7 @@ export class RiggedVisual implements AthleteVisual {
     const kit = sport.kit;
     this.throwStyle = kit.throwStyle;
     this.holdBall = kit.hold === 'ball';
+    this.holdLeft = this.holdBall && kit.holdHand === 'left';
     this.releaseFrac = RELEASE_FRAC[kit.throwStyle] ?? 0.3;
     const model = cloneSkinned(assets.bodies[kit.body].scene) as THREE.Group;
     const container = new THREE.Group();
@@ -309,14 +359,26 @@ export class RiggedVisual implements AthleteVisual {
   }
 
   handPosition(out: THREE.Vector3, root: THREE.Object3D): boolean {
-    const hand = this.bones.get('hand_r');
+    const hand = this.bones.get(this.holdLeft ? 'hand_l' : 'hand_r');
     if (!hand) return false;
     hand.getWorldPosition(out);
+    const off = this.holdLeft ? BALL_ON_LEFT : BALL_IN_HAND[this.throwStyle];
+    if (off) out.add(ik.tmp.copy(off).transformDirection(this.object.matrixWorld).multiplyScalar(off.length()));
     root.worldToLocal(out);
     return true;
   }
 
+  setHolding(on: boolean): void {
+    this.holding = on;
+  }
+
   windup(lead: number): void {
+    if (this.throwStyle === 'shot') {
+      if (lead <= 0) return;
+      this.shotDur = lead / SHOT_RELEASE;
+      this.shotT = 0;
+      return;
+    }
     if (this.handThrows.length < 2 || lead <= 0) return;
     const prev = this.handThrows[this.handIdx];
     this.handIdx ^= 1;
@@ -349,6 +411,32 @@ export class RiggedVisual implements AthleteVisual {
     if (this.kickT < 1) {
       this.kickT = Math.min(1, this.kickT + dt / 0.4);
       this.bones.get('thigh_r')?.rotateX(-1.1 * Math.sin(this.kickT * Math.PI));
+    }
+    this.poseArms(dt);
+  }
+
+  /** Procedural arm poses on top of the mixer: basketball jump shot, volleyball ball held up in the left hand. */
+  private poseArms(dt: number): void {
+    if (!this.holdBall || !this.holding || this.current === this.actions.dance) return;
+    const bone = (n: string) => this.bones.get(n);
+    const toWorld = (v: THREE.Vector3) => this.object.localToWorld(v);
+    const poleWorld = (p: THREE.Vector3) => ik.pole.copy(p).transformDirection(this.object.matrixWorld);
+    if (this.throwStyle === 'shot' && this.shotT < 1) {
+      this.shotT = Math.min(1, this.shotT + dt / this.shotDur);
+      const t = this.shotT;
+      const w = Math.min(1, t / 0.12) * (t > 0.8 ? 1 - (t - 0.8) / 0.2 : 1);
+      this.object.updateMatrixWorld(true);
+      const shoot = keyAt(SHOT_KEYS, t, ik.tmp);
+      const target = toWorld(ik.target.copy(shoot));
+      const [ur, lr, hr] = [bone('upperarm_r'), bone('lowerarm_r'), bone('hand_r')];
+      if (ur && lr && hr) solveArm(ur, lr, hr, target, poleWorld(POLE_SHOT), w);
+      const guideW = w * (t < SHOT_RELEASE ? 1 : Math.max(0, 1 - (t - SHOT_RELEASE) / 0.2));
+      const [ul, ll, hl] = [bone('upperarm_l'), bone('lowerarm_l'), bone('hand_l')];
+      if (ul && ll && hl) solveArm(ul, ll, hl, toWorld(ik.target.copy(shoot).add(GUIDE_OFFSET)), poleWorld(POLE_GUIDE), guideW);
+    } else if (this.holdLeft) {
+      this.object.updateMatrixWorld(true);
+      const [ul, ll, hl] = [bone('upperarm_l'), bone('lowerarm_l'), bone('hand_l')];
+      if (ul && ll && hl) solveArm(ul, ll, hl, toWorld(ik.target.copy(HOLD_UP)), poleWorld(POLE_HOLD), 1);
     }
   }
 

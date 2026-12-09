@@ -33,22 +33,22 @@ export const volleyball: SportConfig = {
   tiers: makeTiers(
     [
       {
-        projectileName: 'Beach Foam Trainer Ball', equipmentName: 'Beach Bump Pads', trail: 'none',
+        projectileName: 'Beach Foam Trainer Ball', equipmentName: 'Beach Serve', trail: 'none',
         projectile: vball(0.31, '#ffffff', '#ff477e', '#ffd23f', '#00b4d8'),
         equipment: { parts: pads('#ffd23f', '#ff477e') },
       },
       {
-        projectileName: 'School Gym Ball', equipmentName: 'Gym Serve Sleeves', trail: 'none',
+        projectileName: 'School Gym Ball', equipmentName: 'Gym Jump Serve', trail: 'none',
         projectile: vball(0.3, '#ffffff', '#dfe3e8', '#dfe3e8', '#dfe3e8'),
         equipment: { parts: pads('#ffffff', '#2f7cff') },
       },
       {
-        projectileName: 'Pro Indoor Tri-Color Ball', equipmentName: 'Pro Spike Sleeve', trail: 'wind', trailColor: '#e0f4ff',
+        projectileName: 'Pro Indoor Tri-Color Ball', equipmentName: 'Pro Spike', trail: 'wind', trailColor: '#e0f4ff',
         projectile: vball(0.3, '#ffffff', '#1d4ed8', '#ffd23f', '#1d4ed8'),
         equipment: { parts: pads('#1d4ed8', '#ffd23f') },
       },
       {
-        projectileName: 'Spike-Charge Thunder Ball', equipmentName: 'Thunder Spike Gauntlet', trail: 'spark', trailColor: '#ffd23f',
+        projectileName: 'Spike-Charge Thunder Ball', equipmentName: 'Thunder Spike', trail: 'spark', trailColor: '#ffd23f',
         projectile: {
           spin: 'tumble',
           parts: [
@@ -61,7 +61,7 @@ export const volleyball: SportConfig = {
         equipment: { parts: pads('#2d3142', C.cyan, [box(0.57, 0.06, 0.4, C.cyan, [0, 0.15, -0.35], glow)]) },
       },
       {
-        projectileName: 'Meteor Slam Orb', equipmentName: 'Meteor Slam Cannon', trail: 'fire', trailColor: '#ff8a1f',
+        projectileName: 'Meteor Slam Orb', equipmentName: 'Meteor Slam Spike', trail: 'fire', trailColor: '#ff8a1f',
         projectile: {
           spin: 'tumble',
           parts: [
