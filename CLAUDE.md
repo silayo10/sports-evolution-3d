@@ -56,12 +56,13 @@ src/
   render/            Renderer.ts (9:16 letterbox, DPR ≤ 2), ToonMaterials.ts, Outline.ts, ModelBuilder.ts (single models),
                      CharacterAssets.ts (loads athlete GLBs + clips once, null → fallback), Uniform.ts (jersey/shorts/
                      socks/shoes generated from the body mesh + pattern shader + number decal),
-                     CanvasLabel.ts (outlined text on a plane: HP counters, zone + flag labels),
+                     CanvasLabel.ts (outlined text on a plane, auto-shrunk to fit: HP counters, zone + flag labels),
                      InstancedModel.ts (many copies of a ModelSpec, 2 draw calls/part), CameraRig.ts (follow, zoom, shake),
                      ArmIK.ts (two-bone arm IK on top of the mixer: jump shot, ball held up)
   input/             DragInput.ts (pointer events → lateral target; pure dragToLateral())
   world/             Track.ts (recycled raised track strip, TRACK_RISE), Scenery.ts (per-sport sky dome, ground, water,
-                     instanced edge segments + props, follows the player), Arena.ts (sky, fog, lights), FinishLine.ts (zone line),
+                     instanced edge segments + props, follows the player), Arena.ts (sky, fog, lights), FinishLine.ts (zone
+                     line; its banner + title lift away once the hero crosses so the camera never flies through them),
                      Portal.ts (swirl-shader portal), BestFlag.ts (record marker)
   entities/          Player.ts (movement, launcher swap/recoil or hand-held ball, squash; body = AthleteVisual), AthleteVisual.ts
                      (RiggedVisual: toon CC0 athlete, hair rebind, uniform, gear on bones, AnimationMixer; ProceduralVisual
@@ -73,8 +74,8 @@ src/
                      calibrated WORLD_COIN_TABLE), smashZone.ts (pure board geometry, HP curve, speeds, arrival times,
                      boss approach)
   sim/               progression.ts (deterministic progression model + coin-table calibration; dev tool + tests)
-  meta/              testMode.ts (`?test` playtest switch), Upgrades.ts (pure costs/effects), SaveData.ts (v3 save: worlds unlocked in order, coins + gems,
-                     cosmetics, stats, daily; migrates v1/v2 with an upgrade refund), cosmetics.ts (gems/achievements,
+  meta/              testMode.ts (`?test` playtest switch), Upgrades.ts (pure costs/effects), SaveData.ts (v4 save: worlds unlocked in order, per-world coins +
+                     upgrades, shared gems, cosmetics, stats, daily; migrates v3 and v1/v2), cosmetics.ts (gems/achievements,
                      applySkin), daily.ts (seeded daily challenge, gem rewards)
   services/          AudioService.ts (Web Audio synth SFX + engine/crowd loops), HapticsService.ts (@capacitor/haptics
                      behind an injectable backend), AdService.ts (rewarded-ad interface, MockAdService + DOM UI,
@@ -127,7 +128,11 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
 
 ## Gameplay rules
 - **Worlds:** one per sport, in `SPORTS` order. World i unlocks when world i−1's boss is knocked out
-  (`isWorldUnlocked`). Progress per world: `{ bestDepth, cleared, runs }`. Coins, gems, upgrades, cosmetics are shared.
+  (`isWorldUnlocked`). **Every world is a fresh climb:** each has its own wallet and upgrade levels
+  (`save.worlds[id] = { bestDepth, cleared, runs, coins, upgrades }`, `Game.wallet`); going back to a world finds them as
+  left. Gems, cosmetics, stats and settings are shared. To keep a fresh hero viable, throw damage scales with the world
+  (`worldDamageScale` = `WORLD_HP_SCALE`^w, `FireSystem.damageScale`), and upgrade prices + coin payouts scale the same
+  way (`worldPriceScale`) — identical balance, bigger numbers each world.
 - **Board** (`config/worlds.ts` + `systems/smashZone.ts`, distances in m, world z = −distance): runway 0–180 with 7 gate
   rows (25 m apart) and small warm-up blocks ~13 m after each (gates absorb shots, that's the firing window); the Smash
   Zone starts at 180: 30 rows × 4 lane-wide blocks (lanes x = −3/−1/1/3), row HP × `ROW_GROWTH` (1.12), one weak lane per
@@ -152,24 +157,29 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
   (10 s) — contact is a crash. Knockout → hero runs into the portal → world cleared.
 - **Rewards:** blocks pay `blockCoins(world, row)` (per-world table, NOT tied to HP — see below); gem blocks pay gems;
   knockout adds `bossCoins` + `bossGems`. Income upgrade multiplies coins. Gems buy cosmetics; daily rewards are gems.
-- **Upgrades** (coins): Power ×1.10/level for ×1.15 cost (uncapped long-game stat), Fire Rate, Multishot,
-  Income (capped early boosts), Starting Tier. (The v3 Shot Clock upgrade was retired; `loadSave` refunds its coins once.)
+- **Upgrades** (the current world's coins, per-world levels): Power ×1.10/level for ×1.15 cost (uncapped long-game
+  stat), Fire Rate, Multishot, Income (capped early boosts), Starting Tier. `upgradeCost(id, level, world)`.
+- **Save v4** (`meta/SaveData.ts`): v3's shared coins + upgrades (+ the retired Shot Clock refund) migrate into the
+  world that was selected; v1/v2 refunds go to World 1.
+- **Hit sweeps:** projectile hits test the segment prevZ → pos.z. A new ball's sweep starts at the hero (not its spawn
+  point, which can be ahead of the hand), so a hero pressed against a runway block always hits it (this once softlocked).
 
 ## Progression tuning (read before changing any balance number)
-- Difficulty: `BASE_ROW_HP` (World 1 opening difficulty) and `WORLD_HP_SCALE` (×8 per world, so each world opens around
-  20–35% depth for a player who just beat the previous boss).
+- Difficulty: `BASE_ROW_HP` (opening difficulty of every world: a fresh hero opens each world at ~23–29%) and
+  `WORLD_HP_SCALE` (×8 per world; cancelled by `worldDamageScale`, so it only sets how big the numbers get).
 - `BASE_ROW_HP` is 750 since volleys became a lane-tight pile (the sim's `laneFocus` is a flat 0.92 centring factor).
 - Zone model (sim + game): every row in the hero's path must be broken before they reach it. Damage starts when the last
   runway gate stops absorbing shots; `arrivalTime(from, d)` is the time budget to reach `rowContact(row)`.
 - Pacing: `WORLD_COIN_TABLE` in `systems/economy.ts`, **calibrated** by `calibrateCoinTable()` in `sim/progression.ts`
-  to `TARGET_RUNS(world) = 12 + 2·world` runs for a no-ads, cheapest-upgrade-first player. Rewards are decoupled from HP
+  to `TARGET_RUNS(world) = 12 + 2·world` runs for a no-ads, cheapest-upgrade-first player starting the world fresh
+  (0 upgrades, 0 coins). Rewards are decoupled from HP
   on purpose: coins ∝ HP created a feedback loop that either ran away or stalled.
 - After changing upgrades, boards, speeds, gates or the boss approach: run the calibration (e.g. a throwaway vitest that
   prints `JSON.stringify(calibrateCoinTable(11))`), paste the table, then `npm test` — `tests/progression.test.ts`
   checks every world's runs (±2/+3), opening depth (15–60%), a fresh player's first run (20–45%), and that always
   watching 2× coin ads cuts total runs to 40–70%.
-- Reference (sim, no ads): W1 ≈ 12 runs (depth 23 → 32 → 42 → 51 → 61 → 67 → 73 → 79 …), W2 ≈ 14 … W11 ≈ 32; with 2× ads
-  about half. (The Phase 6 browser-bot numbers were for the old shot-clock rules; not re-measured yet.)
+- Reference (sim, no ads): W1 ≈ 12 runs (depth 23 → 32 → 42 → 51 → 61 → 67 → 73 → 79 …), W2 ≈ 14 … W11 ≈ 32; every
+  world opens at 23–29%; with 2× ads about half. Crude browser bot (no upgrades, simple lane pick): 10% in both W1 and W2.
 - Cosmetics: ball skins recolor projectile **part 0** (body) + outline-less, non-glowing decals; trails replace the tier
   trail. Unlock = free | gems | achievement (lifetime `save.stats`); achievement items are never sold.
 - Daily challenge: one per local date, seeded (same for everyone); single-run kinds keep the best, `runs`/`gems` add up.
@@ -328,6 +338,9 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 - [x] Multishot flies as a lane-tight vertical pile (no sideways fan), splits stack upward; `BASE_ROW_HP` 750, recalibrated
 - [x] Pile loosened into an organic, randomly spun bunch (no rigid rows/columns, slight overlap)
 - [x] `?test` playtest mode: all worlds selectable, TEST bar (+coins, +gems, clear world, reset)
+- [x] SMASH ZONE arch: title no longer clipped (labels auto-fit), arch top lifts away as the hero passes
+- [x] Every world is a fresh climb: per-world coins + upgrades (save v4), world-scaled damage/prices/payouts, recalibrated
+- [x] Fixed runway softlock: staggered balls spawned past a block's face when the hero was pressed against it
 
 **Next up:** Phase 9 (premium polish). Also still open: real ad adapter behind `createAdService()`; native projects on a Mac.
 

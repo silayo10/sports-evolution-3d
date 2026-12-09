@@ -1,3 +1,4 @@
+import { worldHpScale } from '../systems/smashZone';
 /** Pure upgrade definitions: costs, caps and effects. Tuned with src/sim/progression.ts. */
 export type UpgradeId = 'power' | 'fireRate' | 'multishot' | 'income' | 'startTier';
 
@@ -32,10 +33,18 @@ export function getUpgrade(id: UpgradeId): UpgradeDef {
   return UPGRADES.find((u) => u.id === id)!;
 }
 
-/** null when maxed. */
-export function upgradeCost(id: UpgradeId, level: number): number | null {
+/**
+ * Price and payout scale of a world (0-based). Every world has its own wallet, so this is purely the "bigger numbers
+ * every world" feel: upgrade prices and coin payouts both grow ×WORLD_HP_SCALE per world, like block HP.
+ */
+export function worldPriceScale(world: number): number {
+  return worldHpScale(world);
+}
+
+/** Cost of the next level in a world (default World 1); null when maxed. */
+export function upgradeCost(id: UpgradeId, level: number, world = 0): number | null {
   const u = getUpgrade(id);
-  return level >= u.max ? null : u.cost(level);
+  return level >= u.max ? null : u.cost(level) * worldPriceScale(world);
 }
 
 export const powerMultiplier = (level: number): number => Math.pow(POWER_STEP, level);

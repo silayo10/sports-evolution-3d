@@ -12,8 +12,9 @@ export class CanvasLabel {
     height: number,
     private readonly opts: { pill?: string; color?: string; px?: number } = {},
   ) {
-    this.canvas.width = 256;
-    this.canvas.height = Math.round((256 * height) / width);
+    // wide labels get more pixels so long text stays sharp
+    this.canvas.width = width / height > 3 ? 512 : 256;
+    this.canvas.height = Math.round((this.canvas.width * height) / width);
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.mesh = new THREE.Mesh(
@@ -38,7 +39,16 @@ export class CanvasLabel {
       ctx.fill();
       ctx.stroke();
     }
-    ctx.font = `900 ${this.opts.px ?? Math.round(H * 0.62)}px "Arial Black", Arial, sans-serif`;
+    // shrink the font until the text (plus its outline) fits the canvas: long titles must never be cut off
+    let px = this.opts.px ?? Math.round(H * 0.62);
+    const font = (size: number) => `900 ${size}px "Arial Black", Arial, sans-serif`;
+    ctx.font = font(px);
+    const room = W - (this.opts.pill ? H * 0.6 : 0) - 24;
+    const wide = ctx.measureText(text).width;
+    if (wide > room) {
+      px = Math.max(8, Math.floor((px * room) / wide));
+      ctx.font = font(px);
+    }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';

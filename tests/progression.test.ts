@@ -78,10 +78,13 @@ describe('no-stop smash zone', () => {
     expect(rowContact(0)).toBeLessThan(rowAt(0));
     expect(rowContact(1) - rowContact(0)).toBeCloseTo(rowAt(1) - rowAt(0));
   });
-  it('a weak hero crashes early, a strong one reaches and beats the boss', () => {
-    const weak = simulateRun(boardFor(1), freshLevels());
-    expect(weak.cleared).toBe(false);
-    expect(weak.depth).toBeLessThan(0.2);
+  it('every world is a fresh climb: a fresh hero crashes early, a strong one reaches and beats the boss', () => {
+    for (let w = 0; w < SPORTS.length; w++) {
+      const fresh = simulateRun(boardFor(w), freshLevels());
+      expect(fresh.cleared).toBe(false);
+      expect(fresh.depth).toBeGreaterThan(0.15);
+      expect(fresh.depth).toBeLessThan(0.45);
+    }
     const strong = simulateRun(boardFor(0), { ...freshLevels(), power: 60 });
     expect(strong.depth).toBe(1);
     expect(strong.cleared).toBe(true);

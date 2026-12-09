@@ -3,7 +3,8 @@ import { fmt } from '../src/ui/format';
 import { blockCoins, bossCoins, totalCoins, worldCoinScale, WORLD_COIN_TABLE } from '../src/systems/economy';
 import { UPGRADES, upgradeCost, incomeMultiplier, powerMultiplier, POWER_COST_GROWTH, POWER_STEP } from '../src/meta/Upgrades';
 import {
-  SAVE_KEY, freshSave, isWorldUnlocked, legacyUpgradeRefund, loadSave, tryBuy, worldProgress, writeSave,
+  SAVE_KEY, freshSave, freshUpgrades, freshWorld, isWorldUnlocked, legacyUpgradeRefund, loadSave, tryBuy, worldEntry,
+  worldProgress, writeSave, type WorldProgress,
 } from '../src/meta/SaveData';
 import { applySkin, buyOrEquip, isUnlocked, unlockedIds } from '../src/meta/cosmetics';
 import { BALL_SKINS } from '../src/config/cosmetics';
@@ -34,9 +35,11 @@ describe('economy', () => {
     expect(blockCoins(3, 0)).toBeGreaterThan(blockCoins(2, 0));
     expect(bossCoins(0)).toBeGreaterThan(blockCoins(0, 29));
   });
-  it('coin table covers every world and keeps growing past it', () => {
+  it('coin table covers every world, and payouts + prices keep growing past it', () => {
     expect(WORLD_COIN_TABLE.length).toBe(SPORTS.length);
-    expect(worldCoinScale(SPORTS.length)).toBeGreaterThan(worldCoinScale(SPORTS.length - 1));
+    expect(worldCoinScale(SPORTS.length)).toBeGreaterThan(0);
+    expect(blockCoins(SPORTS.length, 0)).toBeGreaterThan(blockCoins(SPORTS.length - 1, 0));
+    expect(upgradeCost('power', 0, 3)).toBe(upgradeCost('power', 0)! * Math.pow(8, 3));
   });
   it('income multiplies the total', () => {
     expect(totalCoins(400, 1.5)).toBe(600);
@@ -55,48 +58,57 @@ describe('upgrades', () => {
     expect(powerMultiplier(10)).toBeCloseTo(Math.pow(POWER_STEP, 10));
     expect(POWER_COST_GROWTH).toBeGreaterThan(POWER_STEP); // each level costs relatively more than it gives
   });
-  it('buys only when affordable', () => {
+  it("buys only when affordable, from that world's own wallet", () => {
     const s = freshSave();
-    expect(tryBuy(s, 'power')).toBe(false);
-    s.coins = 1000;
-    expect(tryBuy(s, 'power')).toBe(true);
-    expect(s.upgrades.power).toBe(1);
-    expect(s.coins).toBe(1000 - UPGRADES[0].cost(0));
+    expect(tryBuy(s, 'football', 'power')).toBe(false);
+    worldEntry(s, 'football').coins = 1000;
+    expect(tryBuy(s, 'football', 'power')).toBe(true);
+    expect(s.worlds.football.upgrades.power).toBe(1);
+    expect(s.worlds.football.coins).toBe(1000 - UPGRADES[0].cost(0));
+    expect(tryBuy(s, 'baseball', 'power')).toBe(false); // another world's wallet is empty
+    expect(worldProgress(s, 'baseball').upgrades.power).toBe(0); // ...and its upgrades start over
   });
 });
 
-describe('save v3', () => {
+describe('save v4', () => {
+  const W = (p: Partial<WorldProgress>): WorldProgress => ({ ...freshWorld(), ...p });
   it('round-trips and rejects junk', () => {
     const st = memStore();
     const s = freshSave();
-    s.coins = 1.5e15;
     s.gems = 42;
     s.world = 'baseball';
-    s.worlds.football = { bestDepth: 1, cleared: true, runs: 12 };
-    s.worlds.baseball = { bestDepth: 0.37, cleared: false, runs: 3 };
-    s.upgrades.power = 17;
+    s.worlds.football = W({ bestDepth: 1, cleared: true, runs: 12, coins: 77 });
+    s.worlds.baseball = W({ bestDepth: 0.37, runs: 3, coins: 1.5e15 });
+    s.worlds.baseball.upgrades.power = 17;
     writeSave(s, st);
     expect(loadSave(st)).toEqual(s);
-    st.setItem(SAVE_KEY, JSON.stringify({ v: 3, gems: -4, world: '<x>', worlds: { football: { bestDepth: 7, cleared: 'yes' } } }));
+    st.setItem(SAVE_KEY, JSON.stringify({ v: 4, gems: -4, world: '<x>', worlds: { football: { bestDepth: 7, cleared: 'yes', coins: -5, upgrades: { power: 1e9 } } } }));
     const bad = loadSave(st);
     expect(bad.gems).toBe(0);
     expect(bad.world).toBe('football');
-    expect(bad.worlds.football).toEqual({ bestDepth: 1, cleared: false, runs: 0 });
+    expect(bad.worlds.football).toEqual(W({ bestDepth: 1, upgrades: { ...freshUpgrades(), power: 999 } }));
     st.setItem(SAVE_KEY, '{not json');
     expect(loadSave(st)).toEqual(freshSave());
     expect(loadSave(null)).toEqual(freshSave());
   });
-  it('refunds the retired Shot Clock upgrade once and keeps the rest', () => {
+  it('migrates v3: shared coins + upgrades move into the selected world, Shot Clock refunded once', () => {
     const st = memStore();
-    st.setItem(SAVE_KEY, JSON.stringify({ v: 3, coins: 100, upgrades: { power: 4, shotClock: 2 } }));
+    st.setItem(SAVE_KEY, JSON.stringify({
+      v: 3, coins: 100, gems: 9, world: 'baseball', upgrades: { power: 4, shotClock: 2 },
+      worlds: { football: { bestDepth: 1, cleared: true, runs: 12 }, baseball: { bestDepth: 0.3, cleared: false, runs: 2 } },
+    }));
     const s = loadSave(st);
-    expect(s.coins).toBe(100 + 60 + 84);
-    expect(s.upgrades.power).toBe(4);
-    expect('shotClock' in s.upgrades).toBe(false);
+    expect(s.v).toBe(4);
+    expect(s.gems).toBe(9);
+    expect(s.worlds.baseball.coins).toBe(100 + 60 + 84);
+    expect(s.worlds.baseball.upgrades.power).toBe(4);
+    expect('shotClock' in s.worlds.baseball.upgrades).toBe(false);
+    expect(s.worlds.baseball.runs).toBe(2);
+    expect(s.worlds.football).toEqual(W({ bestDepth: 1, cleared: true, runs: 12 }));
     writeSave(s, st);
-    expect(loadSave(st).coins).toBe(s.coins);
+    expect(loadSave(st)).toEqual(s); // refund paid exactly once
   });
-  it('migrates v2: refunds old upgrades, keeps cosmetics + settings, resets worlds', () => {
+  it('migrates v2: refunds old upgrades into World 1, keeps cosmetics + settings', () => {
     const st = memStore();
     st.setItem(SAVE_KEY, JSON.stringify({
       v: 2, coins: 500, sport: 'golf', sports: { football: { level: 3 } },
@@ -105,14 +117,13 @@ describe('save v3', () => {
       stats: { knockouts: 4, maxTier: 5, dailiesDone: 2 }, settings: { sound: false, haptics: true },
     }));
     const s = loadSave(st);
-    expect(s.v).toBe(3);
-    expect(s.coins).toBe(500 + 300 + 50 + Math.round(50 * 1.45) + 70);
+    expect(s.v).toBe(4);
+    expect(s.worlds.football.coins).toBe(500 + 300 + 50 + Math.round(50 * 1.45) + 70);
+    expect(s.worlds.football.upgrades.power).toBe(0);
     expect(s.skins.equipped).toBe('gold-rush');
     expect(s.settings.sound).toBe(false);
     expect(s.stats.knockouts).toBe(4);
-    expect(s.worlds).toEqual({});
     expect(s.world).toBe('football');
-    expect(s.upgrades.power).toBe(0);
   });
   it('refund helper handles missing data', () => {
     expect(legacyUpgradeRefund(undefined)).toBe(0);
@@ -122,11 +133,11 @@ describe('save v3', () => {
     const s = freshSave();
     expect(isWorldUnlocked(s, ORDER, ORDER[0])).toBe(true);
     expect(isWorldUnlocked(s, ORDER, ORDER[1])).toBe(false);
-    s.worlds[ORDER[0]] = { bestDepth: 1, cleared: true, runs: 9 };
+    s.worlds[ORDER[0]] = W({ bestDepth: 1, cleared: true, runs: 9 });
     expect(isWorldUnlocked(s, ORDER, ORDER[1])).toBe(true);
     expect(isWorldUnlocked(s, ORDER, ORDER[2])).toBe(false);
     expect(isWorldUnlocked(s, ORDER, 'not-a-sport')).toBe(false);
-    expect(worldProgress(s, ORDER[5])).toEqual({ bestDepth: 0, cleared: false, runs: 0 });
+    expect(worldProgress(s, ORDER[5])).toEqual(freshWorld());
   });
 });
 

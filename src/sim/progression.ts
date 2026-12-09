@@ -9,7 +9,7 @@ import { TIER_DPS } from '../config/sports/parts';
 import { MAX_TIER, TIER_XP, tierForXp, xpToNextTier } from '../systems/evolution';
 import { applyCount, effectiveFireRate, hitsPerStep, maxGateValue, type GateDef } from '../systems/gateMath';
 import {
-  BOSS_APPROACH, LANES, ZONE_END, arrivalTime, depthFraction, rowContact,
+  BOSS_APPROACH, LANES, ZONE_END, arrivalTime, depthFraction, rowContact, worldDamageScale,
 } from '../systems/smashZone';
 import { blockCoins, blockGems, bossCoins, totalCoins, worldCoinScale } from '../systems/economy';
 import {
@@ -91,7 +91,7 @@ export function simulateRun(board: BoardDef, lv: Levels, coinScale = worldCoinSc
   }
   for (const r of board.blockRows) if (r.row < 0) for (const _b of r.blocks) coins += blockCoins(board.world, -1, coinScale);
 
-  const dps = heroDps(h);
+  const dps = heroDps(h) * worldDamageScale(board.world);
   const fan = Math.min(h.balls, SIM_FAN);
   const laneDps = dps * laneFocus(fan);
   // The hero never stops: every row in their path must be broken before they reach it, with damage
@@ -126,13 +126,13 @@ export function simulateRun(board: BoardDef, lv: Levels, coinScale = worldCoinSc
 const BUY_ORDER: UpgradeId[] = ['power', 'fireRate', 'multishot', 'income', 'startTier'];
 
 /** Casual buyer: after each run keep buying the cheapest affordable upgrade. */
-export function spendCoins(lv: Levels, coins: number): { lv: Levels; coins: number } {
+export function spendCoins(lv: Levels, coins: number, world = 0): { lv: Levels; coins: number } {
   const next = { ...lv };
   for (;;) {
     let best: UpgradeId | null = null;
     let bestCost = Infinity;
     for (const id of BUY_ORDER) {
-      const c = upgradeCost(id, next[id]);
+      const c = upgradeCost(id, next[id], world);
       if (c !== null && c <= coins && c < bestCost) { best = id; bestCost = c; }
     }
     if (!best) return { lv: next, coins };
@@ -163,22 +163,19 @@ export function playWorld(
     const r = simulateRun(board, lv, coinScale);
     depths.push(Math.round(r.depth * 100));
     coins += totalCoins(r.coins, incomeMultiplier(lv.income)) * coinBoost;
-    ({ lv, coins } = spendCoins(lv, coins));
+    ({ lv, coins } = spendCoins(lv, coins, board.world));
     if (r.cleared) break;
   }
   return { world: board.world, runs, depths, levels: { ...lv }, coinsLeft: coins };
 }
 
-/** Plays worlds in order, carrying upgrades and coins forward. `coinBoost` models watching 2× ads. */
+/**
+ * Plays worlds in order. Each world is a fresh climb: upgrades and coins start at 0 (per-world wallets).
+ * `coinBoost` models watching 2× ads.
+ */
 export function simulateCampaign(worlds: number, coinBoost = 1, maxRuns = 200): WorldSim[] {
-  let lv = freshLevels();
-  let coins = 0;
   const out: WorldSim[] = [];
-  for (let w = 0; w < worlds; w++) {
-    const res = playWorld(boardFor(w), lv, coins, coinBoost, maxRuns);
-    ({ levels: lv, coinsLeft: coins } = res);
-    out.push(res);
-  }
+  for (let w = 0; w < worlds; w++) out.push(playWorld(boardFor(w), freshLevels(), 0, coinBoost, maxRuns));
   return out;
 }
 
@@ -186,14 +183,14 @@ export function simulateCampaign(worlds: number, coinBoost = 1, maxRuns = 200): 
 export const TARGET_RUNS = (world: number): number => 12 + world * 2;
 
 /**
- * Finds each world's coin multiplier so a no-ads player needs TARGET_RUNS(world) runs, given what they
- * carried in from earlier worlds. More coins → fewer runs (monotonic, no feedback), so bisection is stable.
+ * Finds each world's coin multiplier so a no-ads player starting the world fresh (0 upgrades, 0 coins) needs
+ * TARGET_RUNS(world) runs. More coins → fewer runs (monotonic, no feedback), so bisection is stable.
  * Prints a table for economy.WORLD_COIN_TABLE. Dev tool, not used at runtime.
  */
 export function calibrateCoinTable(worlds: number): number[] {
   const table: number[] = [];
-  let lv = freshLevels();
-  let coins = 0;
+  const lv = freshLevels();
+  const coins = 0;
   for (let w = 0; w < worlds; w++) {
     const board = boardFor(w);
     const target = TARGET_RUNS(w);
@@ -207,7 +204,6 @@ export function calibrateCoinTable(worlds: number): number[] {
     }
     const scale = Number(hi.toPrecision(4));
     table.push(scale);
-    ({ levels: lv, coinsLeft: coins } = playWorld(board, lv, coins, 1, 200, scale));
   }
   return table;
 }

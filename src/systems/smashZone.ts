@@ -60,6 +60,14 @@ export function worldHpScale(world: number): number {
   return Math.pow(WORLD_HP_SCALE, world);
 }
 
+/**
+ * Hero damage multiplier for a world. Upgrades start over in every world, so a fresh hero's throws scale with the
+ * world exactly as block HP does: every world opens like World 1 (with bigger numbers) and is a fresh climb.
+ */
+export function worldDamageScale(world: number): number {
+  return worldHpScale(world);
+}
+
 export function rowAt(row: number): number {
   return ZONE_START + ZONE_LEAD + row * ROW_GAP;
 }

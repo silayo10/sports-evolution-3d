@@ -6,6 +6,10 @@ export interface WorldProgress {
   bestDepth: number;
   cleared: boolean;
   runs: number;
+  /** This world's own wallet: coins earned here are spent here. */
+  coins: number;
+  /** This world's own upgrade levels: every world starts again from 0. */
+  upgrades: Record<UpgradeId, number>;
 }
 
 export interface DailyState {
@@ -17,17 +21,17 @@ export interface DailyState {
 
 /**
  * Persistent player progress (localStorage).
- * v3: worlds unlock in order (one per sport), coins + gems, smash-zone stats.
- * v1/v2 saves migrate: old upgrade spending is refunded as coins; cosmetics and settings carry over.
+ * v4: worlds unlock in order (one per sport); each world has its OWN coins + upgrade levels (a fresh climb every
+ * world); gems, cosmetics, stats and settings are shared.
+ * v3 saves migrate: the shared coins + upgrades move into the selected world. v1/v2: upgrade spending is refunded
+ * as coins in the first world; cosmetics and settings carry over.
  */
 export interface SaveState {
-  v: 3;
-  coins: number;
+  v: 4;
   gems: number;
   /** Selected world (sport id). */
   world: string;
   worlds: Record<string, WorldProgress>;
-  upgrades: Record<UpgradeId, number>;
   skins: { owned: string[]; equipped: string };
   trails: { owned: string[]; equipped: string };
   jerseys: { owned: string[]; equipped: string };
@@ -52,12 +56,10 @@ export const STAT_KEYS: StatKey[] = ['knockouts', 'worldsCleared', 'maxTier', 'b
 
 export function freshSave(): SaveState {
   return {
-    v: 3,
-    coins: 0,
+    v: 4,
     gems: 0,
     world: 'football',
     worlds: {},
-    upgrades: Object.fromEntries(UPGRADES.map((u) => [u.id, 0])) as Record<UpgradeId, number>,
     skins: { owned: ['classic'], equipped: 'classic' },
     trails: { owned: ['tier'], equipped: 'tier' },
     jerseys: { owned: ['home', 'away'], equipped: 'home' },
@@ -97,8 +99,19 @@ export function shotClockRefund(level: unknown): number {
   return t;
 }
 
+export const freshUpgrades = (): Record<UpgradeId, number> =>
+  Object.fromEntries(UPGRADES.map((u) => [u.id, 0])) as Record<UpgradeId, number>;
+
+export const freshWorld = (): WorldProgress => ({ bestDepth: 0, cleared: false, runs: 0, coins: 0, upgrades: freshUpgrades() });
+
+/** Read-only view of a world's progress (a fresh one if never played). */
 export function worldProgress(s: SaveState, sportId: string): WorldProgress {
-  return s.worlds[sportId] ?? { bestDepth: 0, cleared: false, runs: 0 };
+  return s.worlds[sportId] ?? freshWorld();
+}
+
+/** A world's progress record for writing (created on first use). */
+export function worldEntry(s: SaveState, sportId: string): WorldProgress {
+  return (s.worlds[sportId] ??= freshWorld());
 }
 
 /** Worlds unlock strictly in order: world i needs world i−1 cleared. */
@@ -116,7 +129,6 @@ export function loadSave(storage: KV | null = defaultStorage()): SaveState {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const raw = JSON.parse(storage.getItem(SAVE_KEY) ?? 'null') as any;
     if (!raw || typeof raw !== 'object') return s;
-    s.coins = num(raw.coins, 0, 1e300);
     for (const k of ['skins', 'trails', 'jerseys'] as const) {
       const owned = new Set([...s[k].owned, ...ids(raw[k]?.owned)]);
       s[k].owned = [...owned];
@@ -126,24 +138,37 @@ export function loadSave(storage: KV | null = defaultStorage()): SaveState {
     for (const k of ['sound', 'haptics'] as const) {
       if (typeof raw.settings?.[k] === 'boolean') s.settings[k] = raw.settings[k];
     }
-    if (raw.v !== 3) {
-      // v1/v2: different game structure. Refund upgrades, keep cosmetics/settings and comparable stats.
-      s.coins += legacyUpgradeRefund(raw.upgrades);
+    if (raw.v !== 3 && raw.v !== 4) {
+      // v1/v2: different game structure. Refund upgrades into World 1, keep cosmetics/settings and comparable stats.
+      worldEntry(s, s.world).coins = num(raw.coins, 0, 1e300) + legacyUpgradeRefund(raw.upgrades);
       s.stats.knockouts = int(raw.stats?.knockouts, 0, 1e9);
       s.stats.maxTier = Math.max(1, int(raw.stats?.maxTier, 0, 5));
       s.stats.dailiesDone = int(raw.stats?.dailiesDone, 0, 1e9);
       return s;
     }
     s.gems = int(raw.gems, 0, 1e12);
-    for (const u of UPGRADES) s.upgrades[u.id] = int(raw.upgrades?.[u.id], 0, u.max);
-    // Dropped from the save once rewritten, so the refund is paid exactly once.
-    s.coins += shotClockRefund(raw.upgrades?.shotClock);
     if (typeof raw.world === 'string' && ID.test(raw.world)) s.world = raw.world;
+    const readUpgrades = (src: unknown): Record<UpgradeId, number> => {
+      const up = freshUpgrades();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      for (const u of UPGRADES) up[u.id] = int((src as any)?.[u.id], 0, u.max);
+      return up;
+    };
     if (raw.worlds && typeof raw.worlds === 'object') {
       for (const [id, p] of Object.entries(raw.worlds as Record<string, Partial<WorldProgress>>)) {
         if (!ID.test(id)) continue;
-        s.worlds[id] = { bestDepth: num(p?.bestDepth, 0, 1), cleared: p?.cleared === true, runs: int(p?.runs, 0, 1e9) };
+        s.worlds[id] = {
+          bestDepth: num(p?.bestDepth, 0, 1), cleared: p?.cleared === true, runs: int(p?.runs, 0, 1e9),
+          coins: num(p?.coins, 0, 1e300), upgrades: readUpgrades(p?.upgrades),
+        };
       }
+    }
+    if (raw.v === 3) {
+      // v3 had one shared wallet + upgrade set: it moves into the world the player had selected (their frontier).
+      // The retired Shot Clock upgrade is refunded there too.
+      const w = worldEntry(s, s.world);
+      w.coins = num(raw.coins, 0, 1e300) + shotClockRefund(raw.upgrades?.shotClock);
+      w.upgrades = readUpgrades(raw.upgrades);
     }
     for (const k of STAT_KEYS) s.stats[k] = Math.max(s.stats[k], int(raw.stats?.[k], 0, 1e12));
     if (raw.daily && typeof raw.daily.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.daily.date)) {
@@ -163,11 +188,15 @@ export function writeSave(state: SaveState, storage: KV | null = defaultStorage(
   }
 }
 
-/** Spend coins on an upgrade. Returns false if maxed or unaffordable. Mutates `state`. */
-export function tryBuy(state: SaveState, id: UpgradeId): boolean {
-  const cost = upgradeCost(id, state.upgrades[id]);
-  if (cost === null || state.coins < cost) return false;
-  state.coins -= cost;
-  state.upgrades[id]++;
+/**
+ * Spend a world's coins on that world's upgrade (`worldIndex` sets the price scale). Returns false if maxed or
+ * unaffordable. Mutates `state`.
+ */
+export function tryBuy(state: SaveState, worldId: string, id: UpgradeId, worldIndex = 0): boolean {
+  const w = worldEntry(state, worldId);
+  const cost = upgradeCost(id, w.upgrades[id], worldIndex);
+  if (cost === null || w.coins < cost) return false;
+  w.coins -= cost;
+  w.upgrades[id]++;
   return true;
 }

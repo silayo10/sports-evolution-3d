@@ -27,7 +27,7 @@ import {
 import { MAX_TIER, TIER_XP, tierForXp, tierProgress, xpToNextTier } from '../systems/evolution';
 import { blockCoins, blockGems, bossCoins, bossGems, totalCoins } from '../systems/economy';
 import {
-  BLOCK_HALF_DEPTH, BOSS_APPROACH, BOSS_AT, PORTAL_AT, PORTAL_SPEED, REVIVE_ROWS, RUNWAY_SPEED, ZONE_END, ZONE_LEN, ZONE_SPEED, ZONE_START,
+  worldDamageScale, BLOCK_HALF_DEPTH, BOSS_APPROACH, BOSS_AT, PORTAL_AT, PORTAL_SPEED, REVIVE_ROWS, RUNWAY_SPEED, ZONE_END, ZONE_LEN, ZONE_SPEED, ZONE_START,
   depthFraction,
 } from '../systems/smashZone';
 import {
@@ -35,7 +35,9 @@ import {
   type UpgradeId,
 } from '../meta/Upgrades';
 import { readTestMode } from '../meta/testMode';
-import { SAVE_KEY, isWorldUnlocked, loadSave, tryBuy, worldProgress, writeSave, type SaveState } from '../meta/SaveData';
+import {
+  SAVE_KEY, isWorldUnlocked, loadSave, tryBuy, worldEntry, worldProgress, writeSave, type SaveState, type WorldProgress,
+} from '../meta/SaveData';
 import { applySkin, buyOrEquip, equippedJersey, equippedSkin, equippedTrail, isUnlocked, unlockedIds, type CosmeticKind } from '../meta/cosmetics';
 import { dailyFor, progressAfterRun, todayKey, type DailyChallenge } from '../meta/daily';
 import { BALL_SKINS, TRAIL_SKINS, type Unlock } from '../config/cosmetics';
@@ -234,6 +236,7 @@ export class Game {
       this.fire.onWindup = (lead) => this.player.windup(lead);
     }
     this.fire.arc = sport.kit.arc ?? 0;
+    this.fire.damageScale = worldDamageScale(this.sports.indexOf(sport));
     this.fire.aimAt = (x, z) => this.aimAt(x, z);
     this.fire.onVolley = () => {
       if (this.state === 'run' || this.state === 'smash') this.audio.shoot(this.sport.sound, this.run.tier);
@@ -282,9 +285,9 @@ export class Game {
     this.paused = false;
     if (!res.rewarded || this.doubled) return;
     this.doubled = true;
-    this.save.coins += this.lastRunTotal;
+    this.wallet.coins += this.lastRunTotal;
     writeSave(this.save);
-    this.hud.setCoins(this.save.coins);
+    this.hud.setCoins(this.wallet.coins);
     this.hud.markDoubled(this.lastRunTotal * 2);
     this.audio.buy();
     this.haptics.notify('success');
@@ -297,6 +300,11 @@ export class Game {
     writeSave(this.save);
     this.loadSport(next);
     this.reset();
+  }
+
+  /** The current world's own wallet + upgrade levels (every world is a fresh climb). */
+  private get wallet(): WorldProgress {
+    return worldEntry(this.save, this.sport.id);
   }
 
   /** Unlocked by progress, or by test mode (which never touches the save's progress). */
@@ -314,7 +322,7 @@ export class Game {
       location.reload();
       return;
     }
-    if (action === 'coins') save.coins += this.testCoins;
+    if (action === 'coins') this.wallet.coins += this.testCoins;
     if (action === 'gems') save.gems += 500;
     if (action === 'clear') {
       const wp = worldProgress(save, this.sport.id);
@@ -388,7 +396,7 @@ export class Game {
 
   /** Starting balls / tier / fire rate / power come from permanent upgrades. */
   private applyUpgradesToRun(): void {
-    const u = this.save.upgrades;
+    const u = this.wallet.upgrades;
     const xp = TIER_XP[Math.min(MAX_TIER, u.startTier)];
     const balls = startingBalls(u.multishot);
     Object.assign(this.run, {
@@ -433,12 +441,12 @@ export class Game {
         world: this.worldIndex + 1,
         bestPct: Math.round(wp.bestDepth * 100),
         cleared: wp.cleared,
-        coins: save.coins,
+        coins: this.wallet.coins,
         gems: save.gems,
         upgrades: UPGRADES.map((u) => {
-          const level = save.upgrades[u.id];
-          const cost = upgradeCost(u.id, level);
-          return { id: u.id, name: u.name, level, max: u.max, effect: u.effect(level), cost, affordable: cost !== null && save.coins >= cost };
+          const level = this.wallet.upgrades[u.id];
+          const cost = upgradeCost(u.id, level, this.worldIndex);
+          return { id: u.id, name: u.name, level, max: u.max, effect: u.effect(level), cost, affordable: cost !== null && this.wallet.coins >= cost };
         }),
         worlds: this.sports.map((s, i) => {
           const p = worldProgress(save, s.id);
@@ -520,7 +528,7 @@ export class Game {
   }
 
   private buy(id: UpgradeId): void {
-    if (this.state !== 'menu' || !tryBuy(this.save, id)) return;
+    if (this.state !== 'menu' || !tryBuy(this.save, this.sport.id, id, this.worldIndex)) return;
     writeSave(this.save);
     this.applyUpgradesToRun();
     this.audio.buy();
@@ -663,19 +671,19 @@ export class Game {
   private endRun(cleared: boolean): void {
     const save = this.save;
     const w = this.worldIndex;
-    const wp = worldProgress(save, this.sport.id);
+    const wp = worldEntry(save, this.sport.id);
     const prevBest = wp.bestDepth;
     const depth = cleared ? 1 : depthFraction(this.distance);
     const before = [...unlockedIds(save, 'skins'), ...unlockedIds(save, 'trails')];
 
     const earned = this.run.coins + (cleared ? bossCoins(w) : 0);
-    const total = totalCoins(earned, incomeMultiplier(save.upgrades.income));
+    const total = totalCoins(earned, incomeMultiplier(wp.upgrades.income));
     const gems = this.run.gems + (cleared ? bossGems(w) : 0);
-    save.coins += total;
     save.gems += gems;
-    save.worlds[this.sport.id] = {
-      bestDepth: Math.max(prevBest, depth), cleared: wp.cleared || cleared, runs: wp.runs + 1,
-    };
+    wp.coins += total;
+    wp.bestDepth = Math.max(prevBest, depth);
+    wp.cleared = wp.cleared || cleared;
+    wp.runs++;
     const st = save.stats;
     st.runs++;
     st.blocksBroken += this.blocks.broken;
@@ -713,7 +721,7 @@ export class Game {
     this.hud.setAdTier(false);
     this.audio.setEngine(0);
     this.audio.setCrowd(0.4);
-    this.hud.setCoins(save.coins);
+    this.hud.setCoins(wp.coins);
     this.hud.setGems(save.gems);
     const next = this.sports[w + 1] ?? null;
     this.hud.showResults({
@@ -1094,6 +1102,7 @@ export class Game {
 
     this.boss?.update(dt);
     this.portal?.update(dt);
+    this.zoneLine?.update(this.player.position.z, realDt);
     this.particles.update(dt);
     this.track.update(this.player.position.z);
     this.scenery?.update(this.player.position.z);
