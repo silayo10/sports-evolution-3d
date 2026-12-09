@@ -32,27 +32,27 @@ export const basketball: SportConfig = {
   tiers: makeTiers(
     [
       {
-        projectileName: 'Mini Rubber Arcade Ball', equipmentName: 'Arcade Hoop Launcher', trail: 'none',
+        projectileName: 'Mini Rubber Arcade Ball', equipmentName: 'Playground Jumper', trail: 'none',
         projectile: bball(0.24, '#ff8c42', C.black),
         equipment: { parts: hoop('#ffffff', '#ff3b3b', '#ff3b3b') },
       },
       {
-        projectileName: 'Streetball', equipmentName: 'Street Hoop Arm', trail: 'none',
+        projectileName: 'Streetball', equipmentName: 'Streetball Jumper', trail: 'none',
         projectile: bball(0.27, '#e2611f', C.black),
         equipment: { parts: hoop('#bfbfbf', '#ff7a1a', '#2d3142', [capsule(0.12, 0.5, C.skin, [0.35, -0.05, 0.1])]) },
       },
       {
-        projectileName: 'Indoor Leather Pro Ball', equipmentName: 'Glass Backboard Launcher', trail: 'wind', trailColor: '#ffe0b3',
+        projectileName: 'Indoor Leather Pro Ball', equipmentName: 'Glass-Bank Jumper', trail: 'wind', trailColor: '#ffe0b3',
         projectile: bball(0.3, '#c8551b', '#1b1b1b'),
         equipment: { parts: hoop('#bfe6ff', '#ff5a1f', '#ffffff', [box(0.9, 0.06, 0.1, '#ffffff', [0, 0.64, 0.1])]) },
       },
       {
-        projectileName: 'Neon Rim-Rocker Ball', equipmentName: 'Neon Rim Rocker', trail: 'spark', trailColor: '#ff2bd6',
+        projectileName: 'Neon Rim-Rocker Ball', equipmentName: 'Neon Deep Three', trail: 'spark', trailColor: '#ff2bd6',
         projectile: bball(0.31, '#ff7a1a', C.cyan, [ring(0.3, 0.025, C.cyan, [0, 0, 0], glow)]),
         equipment: { parts: hoop(C.black, C.magenta, C.cyan, [ringFlat(0.26, 0.03, C.magenta, [0, 0.12, -0.2], glow)]) },
       },
       {
-        projectileName: 'Supernova Dunk Orb', equipmentName: 'Supernova Slam Cannon', trail: 'plasma', trailColor: '#ff2bd6',
+        projectileName: 'Supernova Dunk Orb', equipmentName: 'Supernova Fadeaway', trail: 'plasma', trailColor: '#ff2bd6',
         projectile: {
           spin: 'tumble',
           parts: [

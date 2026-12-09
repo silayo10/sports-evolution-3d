@@ -3,7 +3,8 @@
 Cross-platform 3D hypercasual runner/shooter for iOS + Android (Capacitor) and mobile web (GitHub Pages).
 Each **world is a sport** (11, unlocked in order). A run: the hero jogs a runway auto-throwing balls, passing gates that
 grow multishot / power / fire rate and evolve gear + balls through 5 tiers, then hits the **Smash Zone** — 30 rows of
-lane-wide breakable sports gear under a **shot clock** — with the sport's **boss guarding the portal** to the next world.
+lane-wide breakable sports gear the hero must shoot a path through (**running into anything ends the run**) — with the
+sport's **boss guarding the portal** to the next world.
 Progression is deliberately slow (many retries + upgrades per world); rewarded ads speed it up. All data-driven.
 
 **Read the Current Phase Checklist at the bottom first.** Update it (and commit) after every milestone.
@@ -47,25 +48,27 @@ src/
   main.ts            boot: creates Game with all SPORTS (selected sport comes from the save), exposes window.__game
   style.css          9:16 frame, HUD, popups, overlays
   core/              Game.ts (scene owner, state machine menu→run→smash→portal→results, gates/blocks/boss reactions,
-                     shot clock, ad offers, juice),
+                     crash + revive, boss march, ad offers, juice),
                      Loop.ts (fixed 60 Hz step), Time.ts (time scale + hit-stop)
   render/            Renderer.ts (9:16 letterbox, DPR ≤ 2), ToonMaterials.ts, Outline.ts, ModelBuilder.ts (single models),
                      CharacterAssets.ts (loads athlete GLBs + clips once, null → fallback), Uniform.ts (jersey/shorts/
                      socks/shoes generated from the body mesh + pattern shader + number decal),
                      CanvasLabel.ts (outlined text on a plane: HP counters, zone + flag labels),
-                     InstancedModel.ts (many copies of a ModelSpec, 2 draw calls/part), CameraRig.ts (follow, zoom, shake)
+                     InstancedModel.ts (many copies of a ModelSpec, 2 draw calls/part), CameraRig.ts (follow, zoom, shake),
+                     ArmIK.ts (two-bone arm IK on top of the mixer: jump shot, ball held up)
   input/             DragInput.ts (pointer events → lateral target; pure dragToLateral())
   world/             Track.ts (recycled raised track strip, TRACK_RISE), Scenery.ts (per-sport sky dome, ground, water,
                      instanced edge segments + props, follows the player), Arena.ts (sky, fog, lights), FinishLine.ts (zone line),
                      Portal.ts (swirl-shader portal), BestFlag.ts (record marker)
-  entities/          Player.ts (movement, launcher swap/recoil, squash; body = AthleteVisual), AthleteVisual.ts
+  entities/          Player.ts (movement, launcher swap/recoil or hand-held ball, squash; body = AthleteVisual), AthleteVisual.ts
                      (RiggedVisual: toon CC0 athlete, hair rebind, uniform, gear on bones, AnimationMixer; ProceduralVisual
                      fallback), athlete.ts (MOUNT),
                      Projectile.ts (instanced pool + trail history), Gate.ts, Boss.ts (portal guardian, exploding death)
   systems/           FireSystem.ts (hero multishot fan), GateSystem.ts (gate rows, runner + projectile crossings),
                      BlockField.ts (instanced breakable blocks, HP label pool, gems, AoE, runner stop),
                      gateMath.ts (pure gate rules), evolution.ts (pure XP → tier), economy.ts (pure coin/gem rules +
-                     calibrated WORLD_COIN_TABLE), smashZone.ts (pure board geometry, HP curve, speeds, shot clock)
+                     calibrated WORLD_COIN_TABLE), smashZone.ts (pure board geometry, HP curve, speeds, arrival times,
+                     boss approach)
   sim/               progression.ts (deterministic progression model + coin-table calibration; dev tool + tests)
   meta/              Upgrades.ts (pure costs/effects), SaveData.ts (v3 save: worlds unlocked in order, coins + gems,
                      cosmetics, stats, daily; migrates v1/v2 with an upgrade refund), cosmetics.ts (gems/achievements,
@@ -79,8 +82,8 @@ src/
                      hair, skin, uniform cut, gear, throw style), jerseys.ts (jersey catalog + resolveJersey),
                      cosmetics.ts (ball skins + trail data), scenery.ts (low-poly prop/edge library + SCENERY per sport),
                      worlds.ts (boardFor(world): seeded runway gates, warm-up blocks, 30 zone rows), random.ts
-  ui/                Hud.ts (coins, gems, world, progress + best marker, shot clock, gauge, tier card, balls badge, boss
-                     bar, banner, flash, extra-time offer, tabbed menu: Upgrades / Worlds / Skins + daily card,
+  ui/                Hud.ts (coins, gems, world, progress + best marker, gauge, tier card, balls badge, boss
+                     bar, banner, flash, revive offer, tabbed menu: Upgrades / Worlds / Skins + daily card,
                      results with Retry / Upgrade / Next World), format.ts (12.3K … 4.5Qa)
 public/models/        athlete_m/f.glb, hair_*.glb, anims_1/2.glb, skin_*_light.jpg (≈1.1 MB, generated), CREDITS.md
 scripts/             build-characters.mjs (glTF-Transform + meshopt + sharp asset pipeline)
@@ -126,33 +129,39 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
   rows (25 m apart) and small warm-up blocks ~13 m after each (gates absorb shots, that's the firing window); the Smash
   Zone starts at 180: 30 rows × 4 lane-wide blocks (lanes x = −3/−1/1/3), row HP × `ROW_GROWTH` (1.12), one weak lane per
   row, occasional gap, gems from 40% depth; boss at `BOSS_AT`, portal at `PORTAL_AT`. Boards are seeded per world.
-- **Hero:** single athlete. Speeds: runway 7, zone 8, portal 10 m/s. Blocks are walls: the hero stops in front of any live
-  block (or boss) in their lane and can't slide sideways into one (`Game.advance`).
+- **Hero:** single athlete. Speeds: runway 7, zone 6, portal 10 m/s. The hero can never slide sideways into a block that
+  is already beside them. **Runway:** warm-up blocks stop the hero until shot down (a lesson, not a trap). **Smash Zone:**
+  the hero never stops — reaching a live block head-on is a **crash** (`Game.advance(dt, speed, lethal)`), and standing
+  between two lanes means both blocks must be broken. No timer anywhere.
 - **Throwing:** `FireSystem` throws `balls` per volley in a fan of up to `MAX_FAN` (7) — extra balls fold into damage.
   Damage per ball = tier damage × power. Crits 10% (×2). Tier 5 has AoE splash (50%).
 - **Gates** (`gateMath.ts`): `add`/`mul`/`div` change **balls**, `power` ±%, `rate` ±shots/s, `xp`, `tech`. Shooting
   growable gates grows them up to `GROWTH_CAP` (red can flip blue); `mul` splits projectiles. The player normally arrives
   with their chosen gate at its cap — the simulator assumes this (measured in the browser).
-- **Shot clock:** starts on entering the zone (`BASE_SHOT_CLOCK` 12 s + Shot Clock upgrade). Reaching the boss grants
-  `BOSS_OVERTIME` (+10 s). At 0 the `extra_time` rewarded ad offers +6 s once per run (auto-declines after 5 s), else
-  the run ends. Knockout → hero runs into the portal → world cleared.
+- **Crash → revive:** after a short stumble the `revive` rewarded ad is offered once per run (no countdown; the player
+  taps REVIVE or NO THANKS). Revive smashes the hero's lane for `REVIVE_ROWS` (3) rows, paying their coins, or pushes the
+  boss back to its start. Otherwise the run ends at that depth.
+- **Boss:** at `ZONE_END` the hero plants and keeps throwing; the boss marches in and reaches them after `BOSS_APPROACH`
+  (10 s) — contact is a crash. Knockout → hero runs into the portal → world cleared.
 - **Rewards:** blocks pay `blockCoins(world, row)` (per-world table, NOT tied to HP — see below); gem blocks pay gems;
   knockout adds `bossCoins` + `bossGems`. Income upgrade multiplies coins. Gems buy cosmetics; daily rewards are gems.
-- **Upgrades** (coins): Power ×1.10/level for ×1.15 cost (uncapped long-game stat), Fire Rate, Multishot, Shot Clock,
-  Income (capped early boosts), Starting Tier.
+- **Upgrades** (coins): Power ×1.10/level for ×1.15 cost (uncapped long-game stat), Fire Rate, Multishot,
+  Income (capped early boosts), Starting Tier. (The v3 Shot Clock upgrade was retired; `loadSave` refunds its coins once.)
 
 ## Progression tuning (read before changing any balance number)
-- Difficulty: `BASE_ROW_HP` (World 1 opening difficulty) and `WORLD_HP_SCALE` (×30 per world, so each world opens around
-  25–40% depth for a player who just beat the previous boss).
+- Difficulty: `BASE_ROW_HP` (World 1 opening difficulty) and `WORLD_HP_SCALE` (×8 per world, so each world opens around
+  20–35% depth for a player who just beat the previous boss).
+- Zone model (sim + game): every row in the hero's path must be broken before they reach it. Damage starts when the last
+  runway gate stops absorbing shots; `arrivalTime(from, d)` is the time budget to reach `rowContact(row)`.
 - Pacing: `WORLD_COIN_TABLE` in `systems/economy.ts`, **calibrated** by `calibrateCoinTable()` in `sim/progression.ts`
   to `TARGET_RUNS(world) = 12 + 2·world` runs for a no-ads, cheapest-upgrade-first player. Rewards are decoupled from HP
   on purpose: coins ∝ HP created a feedback loop that either ran away or stalled.
-- After changing upgrades, boards, speeds, gates or the shot clock: run the calibration (e.g. a throwaway vitest that
+- After changing upgrades, boards, speeds, gates or the boss approach: run the calibration (e.g. a throwaway vitest that
   prints `JSON.stringify(calibrateCoinTable(11))`), paste the table, then `npm test` — `tests/progression.test.ts`
   checks every world's runs (±2/+3), opening depth (15–60%), a fresh player's first run (20–45%), and that always
   watching 2× coin ads cuts total runs to 40–70%.
-- Reference (sim, no ads): W1 ≈ 13 runs, W2 ≈ 15 … W11 ≈ 33; with 2× ads about half. Browser bot (perfect play):
-  World 1 cleared in 10 runs, best depth 13 → 26 → 38 → 45 → 51 → 64 → 64 → 70 → 83 → 100%.
+- Reference (sim, no ads): W1 ≈ 13 runs (depth 23 → 29 → 38 → 45 → 54 → 61 → 67 → 73 …), W2 ≈ 15 … W11 ≈ 32; with 2× ads
+  about half. (The Phase 6 browser-bot numbers were for the old shot-clock rules; not re-measured yet.)
 - Cosmetics: ball skins recolor projectile **part 0** (body) + outline-less, non-glowing decals; trails replace the tier
   trail. Unlock = free | gems | achievement (lifetime `save.stats`); achievement items are never sold.
 - Daily challenge: one per local date, seeded (same for everyone); single-run kinds keep the best, `runs`/`gems` add up.
@@ -171,7 +180,7 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
 - **Ads:** game code only uses `AdService` (`isRewardedReady`, `showRewardedVideo` → `{rewarded, reason}`).
   Placements: `double_coins` (results button; coins are banked first, the ad adds the same total again),
   `free_tier_upgrade` (runway button from 30 m to 20 m before the zone, once per run *when rewarded*; skipping keeps the
-  offer) and `extra_time` (+6 s shot clock when it hits 0, once per run). `Game.paused` freezes gameplay while an ad is up. To go live, implement `AdService`
+  offer) and `revive` (after a crash, once per run). `Game.paused` freezes gameplay while an ad is up. To go live, implement `AdService`
   for AdMob/AppLovin (contract in `services/AdService.ts`) and return it from `createAdService()`.
 - **Touch rule:** UI inside the HUD that should not steer must `stopPropagation()` on `pointerdown`; hidden overlays
   get `pointer-events: none` via `.overlay:not(.visible) *` (a fading menu once swallowed steering drags).
@@ -183,8 +192,9 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
 - **Gear offsets** are from the bone's rest position in athlete space (Y up, front −Z, metres); the rest pose is a T-pose.
   `RiggedVisual.attachToBone` converts through the bind matrices.
 - **Throw styles → clips:** overhand `OverhandThrow`, swing `Sword_Regular_A` (bats/rackets), swingLow `Sword_Regular_B`
-  (hockey sweeps), overhead `Sword_Regular_C` (golf drive, volleyball spike), push `Spell_Simple_Shoot`, jab
-  `Punch_Cross`; `kick` is procedural (thigh local −X). Throws play on the upper body only (filtered clip, weight 3) at
+  (hockey sweeps), overhead `Sword_Regular_C` (golf drive), push `Spell_Simple_Shoot` (unused: it barely moves), jab
+  `Punch_Cross`; `kick` is procedural (thigh local −X); `shot` is a procedural basketball jump shot (ArmIK: set point →
+  load → release up and out at `SHOT_RELEASE` 0.45, left guide hand). Throws play on the upper body only (filtered clip, weight 3) at
   most once per `THROW_TIME`, so legs keep running and balls still fire at the real rate. New clips: add the name to
   `CLIPS` in `scripts/build-characters.mjs`, rebuild, then map it in `THROW_CLIP`.
 - **Uniform** (`render/Uniform.ts`): garments are the body's own triangles picked by dominant bone + bind-pose height,
@@ -194,6 +204,15 @@ tests/               Vitest: config schema + DPS balance (all sports), gate math
   (free | gems | achievement). `resolveJersey(def, sport)` gives concrete colors. Save: `save.jerseys {owned, equipped}`.
   STORE tab = Jerseys / Ball Skins / Trails; tapping a jersey card tries it on (camera swings to a front showcase, the
   launcher hides); runs always wear the equipped jersey. Real-money packs later: add an Unlock kind + PurchaseService.
+- **Hand throwers** (`kit.hold: 'ball'`, e.g. the quarterback): no launcher — the current ball (skinned) sits in
+  `hand_r` at `HELD_SCALE`, hides at release and returns at the next wind-up. `FireSystem.onWindup` fires
+  `min(0.16, 0.5/rate)` s before each volley; `RiggedVisual.windup` starts the throw so the clip's release frame
+  (`RELEASE_FRAC`, measured: OverhandThrow 0.25) lands on the volley, alternating two copies of the clip with a short
+  cross-fade. Launch height is capped at 1.7 m. The tier's `equipment` model isn't drawn; `equipmentName` still names it.
+  Hand throwers: football (overhand), basketball (`shot` + `arc: 1.3`), volleyball (`holdHand: 'left'`: ArmIK keeps the
+  ball raised in the left hand, the right arm's OverhandThrow strikes it; the ball leaves from the left hand).
+- **Lobs** (`kit.arc`): `FireSystem.aimAt` finds the next live block in the lane (or the boss) and each ball flies a
+  parabola from the hand to that block's face (apex `arc` × clamp(dist/14, 0.5, 1.4)); collision stays z/x only.
 - **Fallback:** if `loadCharacterAssets()` fails or times out (20 s) the game runs with `ProceduralVisual`.
 
 ## How to add a new sport
@@ -292,6 +311,12 @@ cylinder `[rTop, rBottom, h]` · torus `[r, tube]`. Cones/cylinders are Y-up by 
 ### Phase 9 — Premium polish
 - [ ] Self-hosted display font, UI restyle (icons, tickers, results reveal, world map), shadows + rim light + bloom with an
       auto quality setting, portal transition, perf pass on a real phone
+
+### Playtest fixes (after Phase 8)
+- [x] Smash Zone: no shot clock — running into a block (or being reached by the boss) is a crash; `revive` ad replaces
+      `extra_time`; Shot Clock upgrade retired with a refund; zone speed 6, `WORLD_HP_SCALE` 8, coin table recalibrated
+- [x] Football quarterback throws the ball by hand (`kit.hold: 'ball'`) synced to the release frame; tiers renamed
+- [x] Basketball jump shot with an arc onto the target block; volleyball holds the ball up left-handed and strikes right
 
 **Next up:** Phase 9 (premium polish). Also still open: real ad adapter behind `createAdService()`; native projects on a Mac.
 

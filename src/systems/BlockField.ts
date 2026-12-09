@@ -5,7 +5,7 @@ import { InstancedModel } from '../render/InstancedModel';
 import { buildModel } from '../render/ModelBuilder';
 import { CanvasLabel } from '../render/CanvasLabel';
 import type { Projectile, ProjectilePool } from '../entities/Projectile';
-import { BLOCK_HALF_WIDTH } from './smashZone';
+import { BLOCK_HALF_DEPTH, BLOCK_HALF_WIDTH, BLOCK_STOP_GAP } from './smashZone';
 import { fmt } from '../ui/format';
 
 export interface Block {
@@ -29,8 +29,6 @@ export interface BlockHooks {
   onSplash(b: Block, killed: boolean): void;
 }
 
-/** Collision depth of every block (models are scaled to fit). */
-export const BLOCK_HALF_DEPTH = 0.6;
 /** Hero's collision half-width when stopping at blocks. */
 const HERO_HALF = 0.35;
 const LABELS = 14;
@@ -127,6 +125,7 @@ export class BlockField {
 
   /**
    * Furthest-forward z the hero may reach without walking into a live block (null = path clear within 4 m).
+   * On the runway the hero stops there; in the smash zone reaching it is a crash.
    * World z is negative forward, so the returned value is a lower bound for player z.
    */
   stopZ(x: number, z: number): number | null {
@@ -135,10 +134,44 @@ export class BlockField {
       if (r.at < d - 0.5) continue;
       if (r.at > d + 4) break;
       for (const b of r.blocks) {
-        if (b.alive && Math.abs(x - b.x) < BLOCK_HALF_WIDTH + HERO_HALF) return b.z + BLOCK_HALF_DEPTH + 0.6;
+        if (b.alive && Math.abs(x - b.x) < BLOCK_HALF_WIDTH + HERO_HALF) return b.z + BLOCK_HALF_DEPTH + BLOCK_STOP_GAP;
       }
     }
     return null;
+  }
+
+  /** First live block a ball flying straight down lane x from z would hit (arcing throws aim at it). */
+  nextInLane(x: number, z: number, range: number): Block | null {
+    const d = -z;
+    for (const r of this.rows) {
+      const front = r.at - BLOCK_HALF_DEPTH;
+      if (front < d) continue;
+      if (front > d + range) break;
+      for (const b of r.blocks) if (b.alive && Math.abs(x - b.x) <= BLOCK_HALF_WIDTH) return b;
+    }
+    return null;
+  }
+
+  /**
+   * Rewarded revive: break every live block in the hero's lane over the next `rows` rows (the one they hit
+   * included). Returns the broken blocks so the game can pay them out.
+   */
+  smashAhead(x: number, z: number, rows: number): Block[] {
+    const d = -z;
+    const out: Block[] = [];
+    let n = 0;
+    for (const r of this.rows) {
+      if (r.at < d - 1) continue;
+      for (const b of r.blocks) {
+        if (!b.alive || Math.abs(x - b.x) >= BLOCK_HALF_WIDTH + HERO_HALF) continue;
+        b.hp = 0;
+        b.alive = false;
+        this.broken++;
+        out.push(b);
+      }
+      if (++n >= rows) break;
+    }
+    return out;
   }
 
   update(dt: number, pool: ProjectilePool, aoe: number): void {

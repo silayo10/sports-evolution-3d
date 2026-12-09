@@ -86,6 +86,16 @@ describe('save v3', () => {
     expect(loadSave(st)).toEqual(freshSave());
     expect(loadSave(null)).toEqual(freshSave());
   });
+  it('refunds the retired Shot Clock upgrade once and keeps the rest', () => {
+    const st = memStore();
+    st.setItem(SAVE_KEY, JSON.stringify({ v: 3, coins: 100, upgrades: { power: 4, shotClock: 2 } }));
+    const s = loadSave(st);
+    expect(s.coins).toBe(100 + 60 + 84);
+    expect(s.upgrades.power).toBe(4);
+    expect('shotClock' in s.upgrades).toBe(false);
+    writeSave(s, st);
+    expect(loadSave(st).coins).toBe(s.coins);
+  });
   it('migrates v2: refunds old upgrades, keeps cosmetics + settings, resets worlds', () => {
     const st = memStore();
     st.setItem(SAVE_KEY, JSON.stringify({

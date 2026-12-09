@@ -27,11 +27,11 @@ import {
 import { MAX_TIER, TIER_XP, tierForXp, tierProgress, xpToNextTier } from '../systems/evolution';
 import { blockCoins, blockGems, bossCoins, bossGems, totalCoins } from '../systems/economy';
 import {
-  AD_EXTRA_TIME, BASE_SHOT_CLOCK, BOSS_AT, BOSS_OVERTIME, PORTAL_AT, PORTAL_SPEED, RUNWAY_SPEED, ZONE_LEN,
-  ZONE_SPEED, ZONE_START, depthFraction,
+  BLOCK_HALF_DEPTH, BOSS_APPROACH, BOSS_AT, PORTAL_AT, PORTAL_SPEED, REVIVE_ROWS, RUNWAY_SPEED, ZONE_END, ZONE_LEN, ZONE_SPEED, ZONE_START,
+  depthFraction,
 } from '../systems/smashZone';
 import {
-  UPGRADES, fireRateBonus, incomeMultiplier, powerMultiplier, shotClockBonus, startingBalls, upgradeCost,
+  UPGRADES, fireRateBonus, incomeMultiplier, powerMultiplier, startingBalls, upgradeCost,
   type UpgradeId,
 } from '../meta/Upgrades';
 import { isWorldUnlocked, loadSave, tryBuy, worldProgress, writeSave, type SaveState } from '../meta/SaveData';
@@ -57,8 +57,13 @@ const GOLD = '#ffd23f';
 const GEM_BLUE = '#5ad8ff';
 /** Slow demo fire on the menu so skins / trails can be previewed. */
 const MENU_FIRE_RATE = 2;
-/** Seconds the "time's up, +6s?" offer waits before auto-declining. */
-const OFFER_SECONDS = 5;
+/** Hand throwers: wind-up before each release, at most this long and at most this share of the throw gap. */
+const WINDUP_MAX = 0.16;
+const WINDUP_SHARE = 0.5;
+/** Seconds of stumble before the revive offer / results appear after a crash. */
+const CRASH_PAUSE = 0.8;
+/** The boss touches the hero when its front gets this close (m). */
+const BOSS_CONTACT = 0.9;
 
 /** Mutable state of the current run. */
 interface RunState {
@@ -106,10 +111,14 @@ export class Game {
   private boss: Boss | null = null;
   private portal: Portal | null = null;
   private kindColors: string[][] = [];
-  private shotClock = 0;
-  private overtime = false;
-  private extraUsed = false;
-  private offerT: number | null = null;
+  /** The boss is marching at the planted hero. */
+  private bossFight = false;
+  private bossSpeed = 0;
+  /** Seconds since the hero crashed (null = not crashed). */
+  private crashT: number | null = null;
+  private crashedIntoBoss = false;
+  private reviveUsed = false;
+  private offerOpen = false;
   private blocked = false;
   private portalT = 0;
   private sparkBudget = 0;
@@ -205,12 +214,20 @@ export class Game {
     this.track = new Track(sport.arena, sport.scenery.bed);
     this.scene.add(this.track.group);
     const jersey = resolveJersey(equippedJersey(this.save), sport);
-    this.player = new Player(sport.arena, this.characters ? new RiggedVisual(this.characters, sport, jersey) : undefined);
+    this.player = new Player(
+      sport.arena, this.characters ? new RiggedVisual(this.characters, sport, jersey) : undefined, sport.kit.hold === 'ball',
+    );
     this.player.setJersey(jersey);
     this.scene.add(this.player.root);
     const tier = sport.tiers[0];
     this.pool ??= new ProjectilePool(this.scene, tier.projectile);
     this.fire = new FireSystem(this.player, this.pool, tier);
+    if (this.player.holdsBall) {
+      this.fire.windupLead = (rate) => Math.min(WINDUP_MAX, WINDUP_SHARE / rate);
+      this.fire.onWindup = (lead) => this.player.windup(lead);
+    }
+    this.fire.arc = sport.kit.arc ?? 0;
+    this.fire.aimAt = (x, z) => this.aimAt(x, z);
     this.fire.onVolley = () => {
       if (this.state === 'run' || this.state === 'smash') this.audio.shoot(this.sport.sound, this.run.tier);
     };
@@ -312,12 +329,12 @@ export class Game {
     this.popups.clear();
     this.hud.hideBoss();
     this.hud.hideOffer();
-    this.hud.setClock(null);
     this.hud.setAdTier(false);
     this.adTierUsed = false;
-    this.extraUsed = false;
-    this.overtime = false;
-    this.offerT = null;
+    this.reviveUsed = false;
+    this.bossFight = false;
+    this.crashT = null;
+    this.offerOpen = false;
     this.blocked = false;
     this.paused = false;
     this.cameraRig.setZoom(0);
@@ -495,21 +512,21 @@ export class Game {
 
   private enterZone(): void {
     this.state = 'smash';
-    this.shotClock = BASE_SHOT_CLOCK + shotClockBonus(this.save.upgrades.shotClock);
-    this.hud.setClock(this.shotClock);
     this.hud.setAdTier(false);
-    this.hud.showBanner('SMASH ZONE!', 'Break through before the shot clock runs out', 1.6);
+    this.hud.showBanner('SMASH ZONE!', "Break a path — don't run into anything", 1.6);
     this.cameraRig.setZoom(0.45);
     this.audio.whistle();
     this.audio.roar(0.5);
     this.haptics.impact('medium');
   }
 
-  private enterOvertime(): void {
-    this.overtime = true;
-    this.shotClock += BOSS_OVERTIME;
+  /** End of the zone: the hero plants and the boss marches in; it reaches them after BOSS_APPROACH seconds. */
+  private startBossFight(): void {
+    const boss = this.boss!;
+    this.bossFight = true;
+    this.bossSpeed = Math.max(0.1, (this.player.position.z - BOSS_CONTACT - boss.frontZ) / BOSS_APPROACH);
     this.hud.showBoss(this.sport.boss.name);
-    this.hud.showBanner('OVERTIME!', `+${BOSS_OVERTIME}s · ${this.sport.boss.name}`, 1.6);
+    this.hud.showBanner(this.sport.boss.name.toUpperCase(), 'Knock it out before it reaches you!', 1.6);
     this.cameraRig.setZoom(0.85);
     this.cameraRig.addShake(0.3);
     this.audio.whistle();
@@ -517,37 +534,68 @@ export class Game {
     this.haptics.impact('heavy');
   }
 
-  private timeUp(): void {
+  /** Ran into a live block (or the boss reached the hero): stumble, then offer a revive or end the run. */
+  private crash(intoBoss: boolean): void {
+    if (this.crashT !== null) return;
+    this.crashT = 0;
+    this.crashedIntoBoss = intoBoss;
+    this.player.visual.stumble();
+    this.player.bounce(1.4);
+    const p = this.tmp.copy(this.player.position).setY(1.4);
+    this.particles.burst(p, '#ffffff', { count: 30, speed: 8, up: 4, size: 0.25 });
+    this.particles.burst(p, '#ff5a5a', { count: 20, speed: 10, ring: true, up: 1, size: 0.22, gravity: 4 });
+    this.popups.spawn(p.clone().setY(3), 'CRASH!', 'bad', 1.2);
+    this.hud.flash('bad');
+    this.time.freeze(0.12);
+    this.cameraRig.addShake(0.9);
+    this.audio.oof();
     this.audio.buzzer();
-    this.haptics.notify('warning');
-    if (!this.extraUsed && this.ads.isRewardedReady('extra_time')) {
-      this.offerT = OFFER_SECONDS;
-      this.hud.showExtraTimeOffer(OFFER_SECONDS, AD_EXTRA_TIME, () => void this.watchExtraTime(), () => this.declineExtraTime());
+    this.audio.setEngine(0);
+    this.haptics.impact('heavy');
+    this.haptics.notify('error');
+  }
+
+  /** After the stumble: one rewarded revive per run, otherwise straight to results. */
+  private afterCrash(): void {
+    if (!this.reviveUsed && this.ads.isRewardedReady('revive')) {
+      this.offerOpen = true;
+      this.hud.showReviveOffer(REVIVE_ROWS, this.crashedIntoBoss, () => void this.watchRevive(), () => this.declineRevive());
     } else {
       this.endRun(false);
     }
   }
 
-  private async watchExtraTime(): Promise<void> {
-    if (this.offerT === null) return;
-    this.offerT = null;
+  private async watchRevive(): Promise<void> {
+    if (!this.offerOpen) return;
+    this.offerOpen = false;
     this.hud.hideOffer();
     this.paused = true;
-    const res = await this.ads.showRewardedVideo('extra_time');
+    const res = await this.ads.showRewardedVideo('revive');
     this.paused = false;
-    if (res.rewarded && this.state === 'smash') {
-      this.extraUsed = true;
-      this.shotClock = AD_EXTRA_TIME;
-      this.popups.spawn(this.tmp.copy(this.player.position).setY(3), `+${AD_EXTRA_TIME}s!`, 'rate', 1);
-      this.haptics.notify('success');
-    } else {
+    if (!res.rewarded || this.state !== 'smash') {
       this.endRun(false);
+      return;
     }
+    this.reviveUsed = true;
+    this.crashT = null;
+    const p = this.player.position;
+    if (this.crashedIntoBoss) {
+      this.boss!.pushBack();
+    } else {
+      for (const b of this.blocks.smashAhead(p.x, p.z, REVIVE_ROWS)) this.onBlockBroken(b);
+    }
+    this.popups.spawn(this.tmp.copy(p).setY(3), 'SMASH THROUGH!', 'tier', 1.2);
+    this.particles.burst(this.tmp.setY(1.5), GOLD, { count: 40, speed: 12, ring: true, up: 2, size: 0.28 });
+    this.hud.flash('tier');
+    this.cameraRig.addShake(0.6);
+    this.player.visual.celebrate(false); // back to running
+    this.updateEngine();
+    this.haptics.notify('success');
   }
 
-  private declineExtraTime(): void {
-    if (this.offerT === null) return;
-    this.offerT = null;
+  private declineRevive(): void {
+    if (!this.offerOpen) return;
+    this.offerOpen = false;
     this.hud.hideOffer();
     this.endRun(false);
   }
@@ -559,7 +607,6 @@ export class Game {
     this.particles.burst(at, GOLD, { count: 60, speed: 18, ring: true, up: 2, size: 0.3, gravity: 4 });
     this.popups.spawn(at.clone().setY(at.y + 2), 'KNOCKOUT!', 'tier', 1.6);
     this.hud.flash('tier');
-    this.hud.setClock(null);
     this.time.freeze(0.15);
     this.time.slowMo(0.3, 1.2);
     this.cameraRig.addShake(1);
@@ -620,7 +667,6 @@ export class Game {
     this.doubled = false;
     this.state = 'results';
     this.player.visual.celebrate(cleared || depth > prevBest);
-    this.hud.setClock(null);
     this.hud.hideBoss();
     this.hud.setAdTier(false);
     this.audio.setEngine(0);
@@ -654,9 +700,10 @@ export class Game {
   setTier(index: number, animate: boolean): void {
     this.run.tier = Math.max(0, Math.min(MAX_TIER, index));
     const tier = this.tierConfig;
-    this.player.setTier(tier, animate);
+    const ball = applySkin(tier.projectile, equippedSkin(this.save));
+    this.player.setTier(tier, animate, ball);
     this.pool.dispose();
-    this.pool = new ProjectilePool(this.scene, applySkin(tier.projectile, equippedSkin(this.save)));
+    this.pool = new ProjectilePool(this.scene, ball);
     this.fire.setTier(tier, this.pool);
     const trail = equippedTrail(this.save);
     if (trail?.colors) this.trails.setRamp(trail.colors, trail.width ?? 0.3);
@@ -798,6 +845,11 @@ export class Game {
       q.rot.copy(p.rot);
       q.life = p.life;
       q.age = p.age;
+      q.arc = p.arc;
+      q.arcLen = p.arcLen;
+      q.z0 = p.z0;
+      q.y0 = p.y0;
+      q.y1 = p.y1;
       q.damage = p.damage;
       q.resetTrail();
     }
@@ -879,40 +931,39 @@ export class Game {
       this.popups.spawn(at, `−${fmt(this.bossDmgAccum)}`, 'dmg', 0.7);
       this.bossDmgAccum = 0;
     }
-    if (this.overtime) this.hud.setBossHp(boss.hp / boss.maxHp);
+    if (this.bossFight) this.hud.setBossHp(boss.hp / boss.maxHp);
+  }
+
+  /** Arcing throws land on the next live block in the lane, or on the boss. */
+  private aimAt(x: number, z: number): { dist: number; height: number } | null {
+    const b = this.blocks.nextInLane(x, z, 60);
+    if (b) return { dist: z - (b.z + BLOCK_HALF_DEPTH), height: b.height * 0.7 };
+    const boss = this.boss;
+    if (boss?.alive && z - boss.frontZ < 60) return { dist: z - boss.frontZ, height: boss.baseY + boss.height * 0.55 };
+    return null;
   }
 
   // ── movement ──────────────────────────────────────────────
 
-  /** Nearest z the hero may advance to at lateral position x (blocks + a live boss), or null if clear. */
-  private stopZ(x: number): number | null {
-    const z = this.player.position.z;
-    let stop = this.blocks.stopZ(x, z);
-    const boss = this.boss;
-    if (boss?.alive) {
-      const bz = boss.frontZ + 0.9;
-      if (z - bz < 4 && (stop === null || bz > stop)) stop = bz;
-    }
-    return stop;
-  }
-
-  /** Runs forward unless a live block/boss is in the hero's lane; can't slide sideways into a block. */
-  private advance(dt: number, speed: number): void {
+  /**
+   * Runway: runs forward unless a live block is in the hero's lane (warm-ups are a firing lesson, not a trap).
+   * Smash zone: never stops; reaching a live block head-on is a crash. Either way the hero can't slide
+   * sideways into a block that is already beside them.
+   */
+  private advance(dt: number, speed: number, lethal: boolean): void {
     const p = this.player.position;
     const prevX = p.x;
     const prevZ = p.z;
     this.player.update(dt, this.input.target, this.blocked ? 0 : speed);
-    const stop = this.stopZ(p.x);
+    const side = this.blocks.stopZ(p.x, p.z);
+    if (side !== null && p.z < side && side > prevZ + 0.01) p.x = prevX; // block beside us: stay in our lane
+    const stop = this.blocks.stopZ(p.x, p.z);
     if (stop !== null && p.z < stop) {
-      if (stop > prevZ + 0.01) {
-        p.x = prevX; // the new lane's block is beside us: stay in our lane
-        p.z = Math.max(p.z, prevZ);
-      } else {
-        p.z = stop;
-      }
+      p.z = Math.min(stop, prevZ);
+      if (lethal) this.crash(false);
     }
-    const s2 = this.stopZ(p.x);
-    this.blocked = s2 !== null && p.z - s2 < 0.05;
+    const s2 = this.blocks.stopZ(p.x, p.z);
+    this.blocked = !lethal && s2 !== null && p.z - s2 < 0.05;
   }
 
   // ── frame ─────────────────────────────────────────────────
@@ -923,12 +974,7 @@ export class Game {
   }
 
   private update(realDt: number): void {
-    if (this.offerT !== null && !this.paused) {
-      this.offerT -= realDt;
-      this.hud.setOfferCountdown(this.offerT);
-      if (this.offerT <= 0) this.declineExtraTime();
-    }
-    if (this.paused || this.offerT !== null) {
+    if (this.paused || this.offerOpen) {
       this.hud.update(realDt);
       this.cameraRig.update(realDt, this.player.position);
       return;
@@ -947,7 +993,7 @@ export class Game {
         this.pool.update(dt);
         break;
       case 'run': {
-        this.advance(dt, RUNWAY_SPEED);
+        this.advance(dt, RUNWAY_SPEED, false);
         this.fire.update(dt, this.blocked ? 0 : RUNWAY_SPEED, this.fireRate, this.run.balls, this.run.power);
         this.pool.update(dt);
         const { x, z } = this.player.position;
@@ -961,19 +1007,26 @@ export class Game {
         break;
       }
       case 'smash': {
-        this.advance(dt, ZONE_SPEED);
-        this.fire.update(dt, this.blocked ? 0 : ZONE_SPEED, this.fireRate, this.run.balls, this.run.power);
+        if (this.crashT !== null) {
+          this.crashT += dt;
+          this.player.update(dt, this.player.position.x, 0);
+          this.pool.update(dt);
+          if (this.crashT >= CRASH_PAUSE && !this.offerOpen) this.afterCrash();
+          break;
+        }
+        const boss = this.boss!;
+        if (!this.bossFight && boss.alive && this.distance >= ZONE_END) this.startBossFight();
+        if (this.bossFight) this.player.update(dt, this.input.target, 0); // planted: aim, don't run
+        else this.advance(dt, ZONE_SPEED, true);
+        this.fire.update(dt, this.bossFight ? 0 : ZONE_SPEED, this.fireRate, this.run.balls, this.run.power);
         this.pool.update(dt);
         this.blocks.update(dt, this.pool, this.tierConfig.aoeRadius ?? 0);
         this.updateBossHits(realDt);
-        if (this.state !== 'smash') break; // knocked out this step
-        const boss = this.boss!;
-        if (!this.overtime && boss.alive && this.distance >= BOSS_AT - 6) this.enterOvertime();
-        const before = this.shotClock;
-        this.shotClock -= dt;
-        if (this.shotClock <= 3 && Math.ceil(before) !== Math.ceil(this.shotClock)) this.audio.clockTick(this.shotClock <= 1.5);
-        this.hud.setClock(this.shotClock);
-        if (this.shotClock <= 0) this.timeUp();
+        if (this.state !== 'smash' || this.crashT !== null) break; // knocked out / crashed this step
+        if (this.bossFight) {
+          boss.march(this.bossSpeed * dt);
+          if (boss.frontZ >= this.player.position.z - BOSS_CONTACT) this.crash(true);
+        }
         break;
       }
       case 'portal': {

@@ -276,13 +276,7 @@ export class AudioService {
     if (c) this.tone(c, 900, 0.03, { type: 'triangle', vol: 0.08 });
   }
 
-  /** Shot-clock tick for the final seconds. */
-  clockTick(urgent: boolean): void {
-    const c = this.ready();
-    if (c) this.tone(c, urgent ? 1500 : 1100, 0.05, { type: 'square', vol: urgent ? 0.12 : 0.07 });
-  }
-
-  /** Arena buzzer: the shot clock hit zero. */
+  /** Arena buzzer: the run is over (crash). */
   buzzer(): void {
     const c = this.ready();
     if (!c) return;

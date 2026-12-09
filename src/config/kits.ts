@@ -51,7 +51,7 @@ const cap = (crown: string, brim: string): KitConfig['gear'][number] => ({
 export const KITS: Record<string, KitConfig> = {
   football: {
     body: 'm', build: { width: 1.12, height: 1.02 }, hair: 'buzzed', hairColor: '#2b1d14', skin: 'dark', hideHair: true, shorts: 'pants', pattern: 'stripes',
-    socks: '#ffffff', shoes: '#20232e', throwStyle: 'overhand',
+    socks: '#ffffff', shoes: '#20232e', throwStyle: 'overhand', hold: 'ball',
     gear: [
       helmet('#d62828', '#c0c0c0'),
       ...gloves('#20232e'),
@@ -64,7 +64,7 @@ export const KITS: Record<string, KitConfig> = {
   },
   basketball: {
     body: 'm', build: { width: 0.96, height: 1.08 }, hair: 'buzzed', hairColor: '#1b1410', skin: 'dark', shorts: 'long', pattern: 'solid',
-    socks: '#ffffff', shoes: '#ff7a1a', throwStyle: 'push',
+    socks: '#ffffff', shoes: '#ff7a1a', throwStyle: 'shot', hold: 'ball', arc: 1.3,
     gear: [headband('#ffffff'), ...wristbands('#ffffff')],
   },
   golf: {
@@ -109,7 +109,7 @@ export const KITS: Record<string, KitConfig> = {
   },
   volleyball: {
     body: 'f', build: { width: 0.95, height: 1.04 }, hair: 'buzzedfemale', hairColor: '#b0472a', skin: 'light', shorts: 'short', pattern: 'gradient',
-    socks: '#ffffff', shoes: '#00b4d8', throwStyle: 'overhead',
+    socks: '#ffffff', shoes: '#00b4d8', throwStyle: 'overhand', hold: 'ball', holdHand: 'left',
     gear: [...kneePads('#20232e')],
   },
 };
