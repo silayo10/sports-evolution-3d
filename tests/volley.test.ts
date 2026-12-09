@@ -53,3 +53,19 @@ describe('graphics auto quality', () => {
     expect(nextGfx(1, 60)).toBe(1);
   });
 });
+
+describe('per-world music', () => {
+  it('is deterministic, differs between worlds, and stays in key', async () => {
+    const { songFor, triad } = await import('../src/services/song');
+    expect(songFor(4)).toEqual(songFor(4));
+    expect(songFor(0)).not.toEqual(songFor(1));
+    for (let w = 0; w < 11; w++) {
+      const s = songFor(w);
+      expect(s.bpm).toBeGreaterThanOrEqual(100);
+      expect(s.bpm).toBeLessThanOrEqual(130);
+      expect(s.bass.length).toBe(16);
+      expect(s.lead.length).toBe(32);
+      for (const d of s.chords) for (const m of triad(s, d)) expect(s.scale).toContain((((m - s.root) % 12) + 12) % 12);
+    }
+  });
+});

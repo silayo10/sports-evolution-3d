@@ -460,6 +460,7 @@ export class Game {
     this.audio.setCrowd(0.4);
     this.state = 'menu';
     this.applyGfx(this.save.settings.gfx as GfxLevel);
+    this.audio.setMusic(this.worldIndex, 'menu');
     this.player.visual.celebrate(false); // back to idle
     this.showMenu();
   }
@@ -634,6 +635,7 @@ export class Game {
     this.hud.setCoins(0);
     this.hud.setGems(0);
     this.audio.setCrowd(1);
+    this.audio.setMusic(this.worldIndex, 'run');
     this.updateEngine();
     this.haptics.impact('light');
   }
@@ -662,6 +664,7 @@ export class Game {
     const at = boss.aimPoint;
     this.cameraRig.setFocus(this.tmp.set(at.x - 4, at.y + 1.8, boss.frontZ + 13), at);
     this.audio.bossSting();
+    this.audio.setMusic(this.worldIndex, 'boss');
     this.haptics.impact('heavy');
     boss.windup(0.6);
   }
@@ -815,6 +818,7 @@ export class Game {
     this.hud.setAdTier(false);
     this.audio.setEngine(0);
     this.audio.setCrowd(0.4);
+    this.audio.setMusic(w, 'menu');
     this.hud.setCoins(wp.coins);
     this.hud.setGems(save.gems);
     const next = this.sports[w + 1] ?? null;
